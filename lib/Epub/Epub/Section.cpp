@@ -909,6 +909,8 @@ std::unique_ptr<Page> Section::loadPageAt(const int page) const {
 }
 
 std::unique_ptr<Page> Section::loadPage(const int page) {
+  if (aheadPage_ && page == aheadIndex_) return std::move(aheadPage_);
+  aheadPage_.reset();
   if (page < 0) {
     return nullptr;
   }
@@ -922,6 +924,12 @@ std::unique_ptr<Page> Section::loadPage(const int page) {
     return nullptr;
   }
   return loadPageAt(page);
+}
+
+const Page* Section::readAhead(const int page) {
+  aheadPage_ = loadPage(page);
+  aheadIndex_ = page;
+  return aheadPage_.get();
 }
 
 std::string Section::getTextFromSectionFile() {

@@ -57,6 +57,9 @@ class Section {
     uint32_t smoothedAtConsumed = 0;
   };
   std::unique_ptr<BuildContext> build_;
+  // A page read ahead by readAhead(), until loadPage() asks for it or for another page.
+  std::unique_ptr<Page> aheadPage_;
+  int aheadIndex_ = -1;
   bool buildComplete_ = false;
   // Pages laid out by the active build (== build_->lut.size()). Distinct from pageCount,
   // which is the pages *available to read* and also counts a loaded partial file's pages.
@@ -126,6 +129,8 @@ class Section {
   // Unified page read: from the active build if it has reached the page, otherwise from
   // the on-disk file (finalized section, or a partial the rebuild hasn't caught up to).
   std::unique_ptr<Page> loadPage(int page);
+  // Reads `page` now and keeps it for the loadPage() call that asks for it next.
+  const Page* readAhead(int page);
 
   std::string getTextFromSectionFile();
 
