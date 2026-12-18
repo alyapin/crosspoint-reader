@@ -102,6 +102,9 @@ class EpubReaderActivity final : public ReaderActivity {
   // page. Until renderBook() redraws, nothing may be painted straight onto it. Set by the loop task,
   // cleared by the render task.
   std::atomic<bool> pageBufferStale{false};
+  // The page on screen dropped its gray pass for a queued turn. Set by the render task, cleared by the
+  // next render; the loop task repaints the page if the turn never comes (cancelled or cleared).
+  std::atomic<bool> grayPassSkipped{false};
   // True while a deferred overlay chrome refresh (pushOverlayRefresh) may still
   // be running on the panel. settleOverlayRefresh() must run before the
   // framebuffer is touched or another differential refresh is pushed.

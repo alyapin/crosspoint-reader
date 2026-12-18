@@ -19,7 +19,7 @@ TEST(GrayPassSkip, BurstKeepsGraysOnlyOnItsLastPage) {
   EXPECT_FALSE(skipGrayPassForQueuedTurn(true, turns));
 }
 
-TEST(GrayPassSkip, CancelledOrClearedTurnKeepsTheGrays) {
+TEST(GrayPassSkip, TurnCancelledBeforeTheCheckKeepsTheGrays) {
   PageTurnQueue turns;
   turns.push(true);
   turns.push(false);
@@ -41,4 +41,31 @@ TEST(GrayPassSkip, OnlyTheAsyncBaseSkips) {
   turns.push(true);
   turns.push(true);
   EXPECT_FALSE(skipGrayPassForQueuedTurn(false, turns));
+}
+
+// Next, then Prev while page N's gray pass was being skipped: no turn comes, so the page is drawn again.
+TEST(GrayPassSkip, TurnCancelledAfterTheSkipRepaintsTheGrays) {
+  PageTurnQueue turns;
+  turns.push(true);
+  ASSERT_TRUE(skipGrayPassForQueuedTurn(true, turns));
+  turns.push(false);
+  EXPECT_TRUE(repaintSkippedGrays(true, turns, false, false));
+}
+
+// Confirm cleared the queue and opened the toolbar: the repaint waits until the toolbar closes.
+TEST(GrayPassSkip, ClearedQueueRepaintsOnceTheToolbarCloses) {
+  PageTurnQueue turns;
+  turns.push(true);
+  turns.clear();
+  EXPECT_FALSE(repaintSkippedGrays(true, turns, false, true));
+  EXPECT_TRUE(repaintSkippedGrays(true, turns, false, false));
+}
+
+TEST(GrayPassSkip, NoRepaintWhileATurnIsComing) {
+  PageTurnQueue turns;
+  turns.push(true);
+  EXPECT_FALSE(repaintSkippedGrays(true, turns, false, false));
+  turns.clear();
+  EXPECT_FALSE(repaintSkippedGrays(true, turns, true, false));
+  EXPECT_FALSE(repaintSkippedGrays(false, turns, false, false));
 }

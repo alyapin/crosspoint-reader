@@ -1110,6 +1110,11 @@ void EpubReaderActivity::loop() {
       applyQueuedTurns();
       return;
     }
+    if (repaintSkippedGrays(grayPassSkipped, pendingTurns, turnGuardActive, overlay != Overlay::None)) {
+      grayPassSkipped = false;
+      requestUpdate();
+      return;
+    }
     if (perftrace::enabled && millis() - lastRenderCompleteMs > perftrace::FLUSH_IDLE_MS && !buttonContactClosed()) {
       RenderLock lock(RenderLock::Mode::Try);
       if (lock.ownsLock()) perftrace::flush();
@@ -1780,6 +1785,7 @@ void EpubReaderActivity::beginLoanTimeSync() {
 }
 
 void EpubReaderActivity::render(RenderLock&& lock) {
+  grayPassSkipped = false;
   if (loadFailurePopup.isActive()) {
     renderer.clearScreen();
     loadFailurePopup.processRender(renderer, mappedInput);
@@ -2493,12 +2499,14 @@ void EpubReaderActivity::renderContents(std::unique_ptr<Page> page, const int or
 #endif
       return buf;
     };
-    // A turn queued during the B/W waveform replaces this page at once: its gray pass is dropped, and
-    // the cleanup rebuilds the baseline the async B/W refresh left stale, as the OOM path below does.
+    // A turn queued during the B/W waveform normally replaces this page at once: its gray pass is
+    // dropped, and the cleanup rebuilds the baseline the async B/W refresh left stale, as the OOM path
+    // below does. Should the turn not come, loop() repaints the page for its grays.
     const auto turnQueued = [&] { return skipGrayPassForQueuedTurn(overlapRefresh, pendingTurns); };
     const auto skipGrayPass = [&](const uint32_t tGrayRender, const uint32_t tWait) {
       renderer.setRenderMode(GfxRenderer::BW);
       renderer.cleanupGrayscaleWithFrameBuffer();
+      grayPassSkipped = true;
       perftrace::stages(tPrewarm - t0, tBwRender - tPrewarm, tDisplay - tBwRender, tWait - tGrayRender,
                         tGrayRender - tDisplay, 0, perftrace::now() - tWait, tWait);
       LOG_DBG("ERS", "Page render: turn queued, gray pass skipped, total=%lums", millis() - t0);
@@ -2544,13 +2552,13 @@ void EpubReaderActivity::renderContents(std::unique_ptr<Page> page, const int or
               tPrewarm - t0, tBwRender - tPrewarm, tDisplay - tBwRender, tGrayRender - tDisplay, tWait - tGrayRender,
               tGrayWrite - tWait, tGrayDisplay - tGrayWrite, tEnd - tGrayDisplay, tEnd - t0, msbPlaneBuf ? 2 : 1);
     } else {
-      auto scratch = makeUniqueNoThrow<uint8_t[]>(static_cast<size_t>(gwBytes) * STRIP_ROWS);
       renderer.waitRefreshComplete();
       const uint32_t tWait = perftrace::now();
       if (turnQueued()) {
         skipGrayPass(tDisplay, tWait);
         return;
       }
+      auto scratch = makeUniqueNoThrow<uint8_t[]>(static_cast<size_t>(gwBytes) * STRIP_ROWS);
       if (!scratch) {
         LOG_ERR("ERS", "OOM: grayscale strip scratch (%d bytes); skipping AA this page", gwBytes * STRIP_ROWS);
         if (overlapRefresh || combinedGrayscaleBase) {
