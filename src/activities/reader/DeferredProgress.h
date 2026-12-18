@@ -19,7 +19,10 @@ class DeferredProgress {
   // the count last written (an estimate while the chapter builds), so a building chapter is written
   // again on every page, as before the write was deferred.
   void noteShown(const ProgressRecord& record, const int shownPageCount) {
-    if (record.spine == savedSpine && record.page == savedPage && shownPageCount == savedPageCount) return;
+    if (record.spine == savedSpine && record.page == savedPage && shownPageCount == savedPageCount) {
+      pending.reset();
+      return;
+    }
     pending = record;
   }
 

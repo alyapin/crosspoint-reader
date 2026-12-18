@@ -109,3 +109,29 @@ TEST(DeferredProgress, DirectWriteDropsTheOlderPendingPosition) {
   progress.flush(std::ref(writer));
   EXPECT_TRUE(writer.written.empty());
 }
+
+TEST(DeferredProgress, BackToTheWrittenPageDropsTheNewerOne) {
+  DeferredProgress progress;
+  Writer writer;
+  progress.noteShown(at(2, 5), 10);
+  progress.flush(std::ref(writer));
+  progress.noteShown(at(2, 6), 10);
+  progress.noteShown(at(2, 5), 10);
+  progress.flush(std::ref(writer));
+  EXPECT_EQ(writer.written.size(), 1u);
+}
+
+TEST(DeferredProgress, BackToTheWrittenPageDropsAFailedNewerOne) {
+  DeferredProgress progress;
+  Writer writer;
+  progress.noteShown(at(2, 5), 10);
+  progress.flush(std::ref(writer));
+  writer.ok = false;
+  progress.noteShown(at(2, 6), 10);
+  progress.flush(std::ref(writer));
+  writer.ok = true;
+  progress.noteShown(at(2, 5), 10);
+  progress.flush(std::ref(writer));
+  ASSERT_EQ(writer.written.size(), 2u);
+  EXPECT_EQ(writer.written.back().page, 6);
+}
