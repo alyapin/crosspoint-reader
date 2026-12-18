@@ -40,6 +40,7 @@ uint32_t popInput(Ring<4>& ring) {
 struct FakeFile {
   std::string data;
   size_t room = SIZE_MAX;
+  bool truncateFails = false;
   size_t fileSize() const { return data.size(); }
   size_t write(const void* buf, const size_t n) {
     const size_t k = std::min(n, room);
@@ -48,6 +49,7 @@ struct FakeFile {
     return k;
   }
   bool truncate(const uint64_t length) {
+    if (truncateFails) return false;
     data.resize(length);
     return true;
   }
@@ -146,11 +148,12 @@ TEST(PerfTraceCsv, TooSmallBufferWritesNothing) {
 
 TEST(PerfTraceAppend, HeaderOnlyIntoAnEmptyFile) {
   Ring<4> ring;
+  size_t repairAt = perftrace::NO_REPAIR;
   ring.push(rowAt(1));
   FakeFile file;
-  ASSERT_TRUE(perftrace::appendRows(file, ring));
+  ASSERT_TRUE(perftrace::appendRows(file, ring, repairAt));
   ring.push(rowAt(2));
-  ASSERT_TRUE(perftrace::appendRows(file, ring));
+  ASSERT_TRUE(perftrace::appendRows(file, ring, repairAt));
   EXPECT_EQ(file.data.rfind(perftrace::CSV_HEADER, 0), 0u);
   EXPECT_EQ(file.data.find(perftrace::CSV_HEADER, 1), std::string::npos);
   EXPECT_EQ(lines(file.data), 3u);
@@ -161,28 +164,55 @@ TEST(PerfTraceAppend, HeaderOnlyIntoAnEmptyFile) {
 // the next flush appends them whole.
 TEST(PerfTraceAppend, ShortWriteEndsAtANewline) {
   Ring<4> ring;
+  size_t repairAt = perftrace::NO_REPAIR;
   for (uint32_t t = 1; t <= 3; t++) ring.push(rowAt(t));
   FakeFile file;
   file.room = std::strlen(perftrace::CSV_HEADER) + format(rowAt(1)).size() + 5;
-  EXPECT_FALSE(perftrace::appendRows(file, ring));
+  EXPECT_FALSE(perftrace::appendRows(file, ring, repairAt));
   EXPECT_EQ(file.data.back(), '\n');
   EXPECT_EQ(lines(file.data), 2u);
   EXPECT_EQ(ring.size(), 2u);
   EXPECT_EQ(ring.front()->inputMs, 2u);
 
   file.room = SIZE_MAX;
-  ASSERT_TRUE(perftrace::appendRows(file, ring));
+  ASSERT_TRUE(perftrace::appendRows(file, ring, repairAt));
   EXPECT_EQ(file.data, std::string(perftrace::CSV_HEADER) + format(rowAt(1)) + format(rowAt(2)) + format(rowAt(3)));
 }
 
 TEST(PerfTraceAppend, ShortHeaderLeavesTheFileEmpty) {
   Ring<4> ring;
+  size_t repairAt = perftrace::NO_REPAIR;
   ring.push(rowAt(1));
   FakeFile file;
   file.room = 10;
-  EXPECT_FALSE(perftrace::appendRows(file, ring));
+  EXPECT_FALSE(perftrace::appendRows(file, ring, repairAt));
   EXPECT_TRUE(file.data.empty());
   EXPECT_EQ(ring.size(), 1u);
+}
+
+// A pulled card fails the write and the cut-back too: the fragment's offset is kept and nothing
+// lands after the fragment until a later cut succeeds.
+TEST(PerfTraceAppend, FailedCutBlocksAppendsUntilRepaired) {
+  Ring<4> ring;
+  size_t repairAt = perftrace::NO_REPAIR;
+  for (uint32_t t = 1; t <= 3; t++) ring.push(rowAt(t));
+  const std::string good = std::string(perftrace::CSV_HEADER) + format(rowAt(1));
+  FakeFile file;
+  file.room = good.size() + 5;
+  file.truncateFails = true;
+  EXPECT_FALSE(perftrace::appendRows(file, ring, repairAt));
+  EXPECT_EQ(repairAt, good.size());
+
+  file.room = SIZE_MAX;
+  const std::string fragment = file.data;
+  EXPECT_FALSE(perftrace::appendRows(file, ring, repairAt));
+  EXPECT_EQ(file.data, fragment);
+  EXPECT_EQ(ring.size(), 2u);
+
+  file.truncateFails = false;
+  ASSERT_TRUE(perftrace::appendRows(file, ring, repairAt));
+  EXPECT_EQ(repairAt, perftrace::NO_REPAIR);
+  EXPECT_EQ(file.data, good + format(rowAt(2)) + format(rowAt(3)));
 }
 
 TEST(PerfTraceInput, TurnPublishesItsPress) {

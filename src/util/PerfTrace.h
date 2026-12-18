@@ -67,17 +67,24 @@ class Ring {
   size_t count = 0;
 };
 
+inline constexpr size_t NO_REPAIR = SIZE_MAX;
+
 // Writes the header (into an empty file) and the queued rows, dropping each row once it is in.
 // A short write cuts the file back to its last complete line and leaves the rest queued: false.
+// A cut that fails leaves its offset in repairAt; nothing is appended until a later call cuts there.
 template <typename File, size_t N>
-bool appendRows(File& file, Ring<N>& ring) {
+bool appendRows(File& file, Ring<N>& ring, size_t& repairAt) {
+  if (repairAt != NO_REPAIR) {
+    if (repairAt > file.fileSize() || !file.truncate(repairAt)) return false;
+    repairAt = NO_REPAIR;
+  }
   size_t complete = file.fileSize();
   const auto put = [&](const char* text, const size_t n) {
     if (file.write(text, n) == n) {
       complete += n;
       return true;
     }
-    file.truncate(complete);
+    if (!file.truncate(complete)) repairAt = complete;
     return false;
   };
   if (complete == 0 && !put(CSV_HEADER, sizeof(CSV_HEADER) - 1)) return false;
