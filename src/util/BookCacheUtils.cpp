@@ -6,6 +6,7 @@
 #include <Xtc.h>
 
 #include "ClippingStore.h"
+#include "RecentBooksStore.h"
 #include "stats/ReadingStats.h"
 
 bool isBookCacheDirectoryName(const char* name) {
@@ -30,6 +31,7 @@ void clearBookCache(const std::string& path) {
   } else {
     return;
   }
+  RecentBooksStore::noteFilesChanged();
   LOG_DBG("BookCache", "Done checking metadata cache for: %s", path.c_str());
 }
 

@@ -19,6 +19,7 @@
 #include "RecentBooksStore.h"
 #include "SdCardFontSystem.h"
 #include "XtcReaderActivity.h"
+#include "components/setka/RefreshBudget.h"
 #include "stats/ReadingStats.h"
 #include "util/PerfTrace.h"
 #include "util/PluginEvents.h"
@@ -93,6 +94,7 @@ void ReaderActivity::onEnter() {
   sdFontSystem.ensureLoaded(renderer);
   applyInitialOrientation();
 
+  filesEpochAtLoad = RecentBooksStore::filesEpoch();
   if (!loadBook()) {
     if (!handleLoadFailure()) finish();
     return;
@@ -168,6 +170,11 @@ void ReaderActivity::onExit() {
   // durable before a subscriber can act on the exit notification.
   flushReaderSession();
   perftrace::flush();
+
+  // Home takes this book's position from here instead of reading the card.
+  BookPosition position;
+  const bool known = RecentBooksStore::filesEpoch() == filesEpochAtLoad && readSavedPosition(position);
+  RECENT_BOOKS.notePosition(bookPath, known ? &position : nullptr);
 
   if (pluginevents::anySubscriber(pluginevents::Event::ReaderExit)) {
     char percent[8];
@@ -350,6 +357,7 @@ void ReaderActivity::loop() {
 }
 
 void ReaderActivity::render(RenderLock&&) {
+  setka::noteHeavyResidue();
 #if CROSSPOINT_BRIGHTNESS_SWIPE
   if (renderBrightnessOverlay()) return;
 #endif

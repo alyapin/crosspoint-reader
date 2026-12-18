@@ -98,6 +98,7 @@ void SleepImagePreviewActivity::loop() {
 }
 
 void SleepImagePreviewActivity::render(RenderLock&&) {
+  setka::noteHeavyResidue();
   ready = false;
   if (SleepActivity::renderPreview(renderer, path, &SleepImagePreviewActivity::paintBar, this)) {
     renderUi();

@@ -31,5 +31,5 @@ class StatisticsActivity final : public Activity {
   // unread .. 3 goal met, kFuture after today.
   uint8_t levels[kWeeks * 7] = {};
   bool entryRefresh = true;
-  setka::RefreshCadence cadence;
+  setka::ScreenCadence cadence;
 };

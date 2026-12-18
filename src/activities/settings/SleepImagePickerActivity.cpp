@@ -241,6 +241,7 @@ bool SleepImagePickerActivity::generateNextThumb() {
 }
 
 void SleepImagePickerActivity::render(RenderLock&&) {
+  setka::noteHeavyResidue();
   renderer.clearScreen();
   renderUi();
   const auto labels = mappedInput.mapLabels(tr(STR_BACK), tr(STR_SELECT), tr(STR_DIR_LEFT), tr(STR_DIR_RIGHT));

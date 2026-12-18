@@ -1127,13 +1127,14 @@ bool Epub::generateThumbBmp(int height) const {
   return generateThumbBmpForCover(height, bookMetadataCache->coreMetadata.coverItemHref);
 }
 
-bool Epub::generateThumbBmpFromSource(int height) {
+bool Epub::generateThumbBmpFromSource(int height, int otherHeight) {
   if (Storage.exists(getThumbBmpPath(height).c_str())) return true;
+  if (otherHeight > 0 && Storage.exists(getThumbBmpPath(otherHeight).c_str())) otherHeight = 0;
   if (Txt::isTxtOrMd(filepath)) {
     std::string companionCover = Txt::findCompanionCoverImage(filepath);
     if (companionCover.empty()) return false;
     setupCacheDir();
-    return generateThumbBmpForCover(height, companionCover);
+    return generateThumbBmpForCover(height, companionCover, otherHeight);
   }
   if (isFb2() && !ensureArchive()) {
     // Never opened, so never converted: the cover comes straight from the FB2. A book
@@ -1147,6 +1148,7 @@ bool Epub::generateThumbBmpFromSource(int height) {
     bool converted = false;
     if (!cover.empty()) {
       converted = Txt::convertCoverImageToBmp(cover, getThumbBmpPath(height), height);
+      if (converted && otherHeight > 0) Txt::convertCoverImageToBmp(cover, getThumbBmpPath(otherHeight), otherHeight);
       Storage.remove(cover.c_str());
       if (!converted) Storage.remove(getThumbBmpPath(height).c_str());
     }
@@ -1171,78 +1173,49 @@ bool Epub::generateThumbBmpFromSource(int height) {
   // The cover of a protected book is encrypted like everything else.
   if (!decryptor && !openProtection()) return false;
   setupCacheDir();
-  return generateThumbBmpForCover(height, metadata->coverItemHref);
+  return generateThumbBmpForCover(height, metadata->coverItemHref, otherHeight);
 }
 
-bool Epub::generateThumbBmpForCover(int height, const std::string& coverImageHref) const {
+bool Epub::generateThumbBmpForCover(int height, const std::string& coverImageHref, const int otherHeight) const {
   if (coverImageHref.empty()) {
     LOG_DBG("EBP", "No known cover image for thumbnail");
     return false;
   }
 
   if (Txt::isTxtOrMd(filepath)) {
-    return Txt::convertCoverImageToBmp(coverImageHref, getThumbBmpPath(height), height);
+    const bool converted = Txt::convertCoverImageToBmp(coverImageHref, getThumbBmpPath(height), height);
+    if (converted && otherHeight > 0) {
+      Txt::convertCoverImageToBmp(coverImageHref, getThumbBmpPath(otherHeight), otherHeight);
+    }
+    return converted;
   }
 
-  if (FsHelpers::hasJpgExtension(coverImageHref)) {
-    LOG_DBG("EBP", "Generating thumb BMP from JPG cover image");
-    const auto coverJpgTempPath = getCachePath() + "/.cover.jpg";
-    if (!extractItemToFile(coverImageHref, coverJpgTempPath)) return false;
+  const bool jpg = FsHelpers::hasJpgExtension(coverImageHref);
+  if (jpg || FsHelpers::hasPngExtension(coverImageHref)) {
+    LOG_DBG("EBP", "Generating thumb BMP from %s cover image", jpg ? "JPG" : "PNG");
+    const auto coverTempPath = getCachePath() + (jpg ? "/.cover.jpg" : "/.cover.png");
+    if (!extractItemToFile(coverImageHref, coverTempPath)) return false;
 
-    HalFile coverJpg;
-    if (!Storage.openFileForRead("EBP", coverJpgTempPath, coverJpg)) {
-      return false;
-    }
-
-    HalFile thumbBmp;
-    if (!Storage.openFileForWrite("EBP", getThumbBmpPath(height), thumbBmp)) {
-      return false;
-    }
-    // Use smaller target size for Continue Reading card (half of screen: 240x400)
     // Generate 1-bit BMP for fast home screen rendering (no gray passes needed)
-    int THUMB_TARGET_WIDTH = height * 0.6;
-    int THUMB_TARGET_HEIGHT = height;
-    const bool success = JpegToBmpConverter::jpegFileTo1BitBmpStreamWithSize(coverJpg, thumbBmp, THUMB_TARGET_WIDTH,
-                                                                             THUMB_TARGET_HEIGHT);
-    // Explicitly close() files before calling Storage.remove()
-    coverJpg.close();
-    thumbBmp.close();
-    Storage.remove(coverJpgTempPath.c_str());
+    const auto convert = [&](const int thumbHeight) {
+      HalFile cover;
+      if (!Storage.openFileForRead("EBP", coverTempPath, cover)) return false;
+      HalFile thumbBmp;
+      if (!Storage.openFileForWrite("EBP", getThumbBmpPath(thumbHeight), thumbBmp)) return false;
+      const int width = thumbHeight * 0.6;
+      const bool success =
+          jpg ? JpegToBmpConverter::jpegFileTo1BitBmpStreamWithSize(cover, thumbBmp, width, thumbHeight)
+              : PngToBmpConverter::pngFileTo1BitBmpStreamWithSize(cover, thumbBmp, width, thumbHeight);
+      thumbBmp.close();
+      if (!success) Storage.remove(getThumbBmpPath(thumbHeight).c_str());
+      return success;
+    };
+    const bool success = convert(height);
+    if (success && otherHeight > 0) convert(otherHeight);
+    Storage.remove(coverTempPath.c_str());
 
-    if (!success) {
-      LOG_ERR("EBP", "Failed to generate thumb BMP from JPG cover image");
-      Storage.remove(getThumbBmpPath(height).c_str());
-    }
-    LOG_DBG("EBP", "Generated thumb BMP from JPG cover image, success: %s", success ? "yes" : "no");
-    return success;
-  } else if (FsHelpers::hasPngExtension(coverImageHref)) {
-    LOG_DBG("EBP", "Generating thumb BMP from PNG cover image");
-    const auto coverPngTempPath = getCachePath() + "/.cover.png";
-    if (!extractItemToFile(coverImageHref, coverPngTempPath)) return false;
-
-    HalFile coverPng;
-    if (!Storage.openFileForRead("EBP", coverPngTempPath, coverPng)) {
-      return false;
-    }
-
-    HalFile thumbBmp;
-    if (!Storage.openFileForWrite("EBP", getThumbBmpPath(height), thumbBmp)) {
-      return false;
-    }
-    int THUMB_TARGET_WIDTH = height * 0.6;
-    int THUMB_TARGET_HEIGHT = height;
-    const bool success =
-        PngToBmpConverter::pngFileTo1BitBmpStreamWithSize(coverPng, thumbBmp, THUMB_TARGET_WIDTH, THUMB_TARGET_HEIGHT);
-    // Explicitly close() files before calling Storage.remove()
-    coverPng.close();
-    thumbBmp.close();
-    Storage.remove(coverPngTempPath.c_str());
-
-    if (!success) {
-      LOG_ERR("EBP", "Failed to generate thumb BMP from PNG cover image");
-      Storage.remove(getThumbBmpPath(height).c_str());
-    }
-    LOG_DBG("EBP", "Generated thumb BMP from PNG cover image, success: %s", success ? "yes" : "no");
+    if (!success) LOG_ERR("EBP", "Failed to generate thumb BMP from cover image");
+    LOG_DBG("EBP", "Generated thumb BMP from cover image, success: %s", success ? "yes" : "no");
     return success;
   } else if (FsHelpers::hasGifExtension(coverImageHref)) {
     return generateGifBmp(*this, coverImageHref, getThumbBmpPath(height), [height](HalFile& gif, Print& bmp) {

@@ -355,6 +355,12 @@ void XtcReaderActivity::loadProgress() {
   }
 }
 
+bool XtcReaderActivity::readSavedPosition(BookPosition& position) const {
+  if (!xtc) return false;
+  position = loadBookPosition(*xtc);
+  return !position.unreadable;
+}
+
 ScreenshotInfo XtcReaderActivity::getScreenshotInfo() const {
   ScreenshotInfo info;
   info.readerType = ScreenshotInfo::ReaderType::Xtc;

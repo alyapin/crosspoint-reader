@@ -1031,6 +1031,7 @@ void ChessActivity::lastMoveText(char* out, const size_t cap) const {
 // --- render task -------------------------------------------------------------
 
 void ChessActivity::render(RenderLock&&) {
+  setka::noteHeavyResidue();
   renderer.clearScreen();
   if (view == View::Game) {
     HeaderBackTapTarget::clear();  // the board screen has its own "‹ Выйти"

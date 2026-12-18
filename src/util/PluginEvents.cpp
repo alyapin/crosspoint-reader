@@ -14,6 +14,7 @@
 
 #include "PluginHttp.h"
 #include "PluginLocations.h"
+#include "RecentBooksStore.h"
 #include "components/UITheme.h"
 #include "network/ProtectedPaths.h"
 
@@ -405,7 +406,10 @@ bool deliverLine(const DrainManifest& mf, const std::string& lineText, std::stri
           return -1;
         }
         Storage.remove(bak.c_str());
-        if (library::isLibraryBookFile(dest)) library::markLibraryIndexDirty();
+        if (library::isLibraryBookFile(dest)) {
+          library::markLibraryIndexDirty();
+          RecentBooksStore::noteFilesChanged();
+        }
       } else {
         Storage.remove(tmp.c_str());
       }

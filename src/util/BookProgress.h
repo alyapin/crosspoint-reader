@@ -9,8 +9,14 @@ struct BookPosition {
   bool unreadable = false;  // saved progress exists but could not be read this time
 };
 
+class Epub;
+class Xtc;
+
 // Saved reading position. Never builds reading caches.
 BookPosition loadBookPosition(const std::string& path);
+// The same for a book already loaded (the reader's), without loading it again.
+BookPosition loadBookPosition(const Epub& epub);
+BookPosition loadBookPosition(const Xtc& xtc);
 
 // Saved reading percentage, or -1 when unavailable. Never builds reading caches.
 inline int loadBookProgress(const std::string& path) { return loadBookPosition(path).percent; }

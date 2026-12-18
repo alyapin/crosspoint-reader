@@ -312,6 +312,7 @@ void GameScreen::loop() {
 // --- render task -------------------------------------------------------------
 
 void GameScreen::render(RenderLock&&) {
+  setka::noteHeavyResidue();
   renderer.clearScreen();
   renderUi();
   const bool over = newGameSlot() >= 0;

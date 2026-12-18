@@ -6,6 +6,7 @@
 
 #include <algorithm>
 
+#include "RefreshBudget.h"
 #include "fontIds.h"
 
 // Tokens of the "Setka" UI style (.claude/skills/ui-style/SKILL.md) for the
@@ -101,6 +102,22 @@ class RefreshCadence {
 
  private:
   int fastSinceHalf_ = 0;
+};
+
+// The OS screens (Home, its tabs and menus, shelves) enter FAST instead and share
+// one RefreshBudget: a HALF every kScreensPerHalf screen changes, every
+// kFastUpdatesPerHalf updates, and after a screen that leaves heavy residue.
+// Six: one HALF per six changes refreshes for ~4.2 s (5 x 500 + 1720 ms) instead
+// of ~10.3 s (6 x 1720 ms), and a typical trip (Home, a tab, a list, back) stays
+// within them.
+constexpr int kScreensPerHalf = 6;
+
+class ScreenCadence {
+ public:
+  HalDisplay::RefreshMode entry();
+  HalDisplay::RefreshMode update();
+  // A repaint with a stated ghosting reason; restarts the budget.
+  HalDisplay::RefreshMode half();
 };
 
 inline void drawSelectionBar(const GfxRenderer& renderer, const int x, const int y, const int height) {

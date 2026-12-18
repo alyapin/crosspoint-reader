@@ -120,6 +120,7 @@ add_subdirectory(ble_remote_turn_gate)
 add_subdirectory(page_turn_queue)
 add_subdirectory(perf_trace)
 add_subdirectory(quiet_wait)
+add_subdirectory(home_nav)
 
 add_subdirectory(${REPO_ROOT}/lib/BlePageTurner/test BlePageTurnerTests)
 

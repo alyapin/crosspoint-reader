@@ -32,7 +32,7 @@ The fork targets two readers: the X4 Pro (ESP32-S3, PSRAM, touch, frontlight, no
 | `minTouchSize = 44`, list rows ≥ 56 px on touch | Size targets accordingly |
 | System gestures: left 25% back-swipe, top/bottom 14% swipes | Keep swipe-sensitive controls out of those zones; taps there are fine |
 | Hit rects within 12 px of the edge snap to the bezel | Don't place small targets at the very edge |
-| Refresh: FAST default, HALF/FULL for full-frame changes | First paint of a new screen = HALF; in-screen updates FAST, small regions only (clocks) |
+| Refresh: FAST default, HALF/FULL for full-frame changes | OS screens (Home, its tabs and menus, shelves) use `setka::ScreenCadence`: a new screen paints FAST, with a HALF every 6 screen changes, every 20 updates and after a reader page, image, game board or sleep screen. Other screens: first paint = HALF. In-screen updates FAST, small regions only (clocks) |
 | App slot ~1.1 MB free (build 81.5% of 6.25 MB) | Every font size costs ~110 KB per Regular+Bold pair; prefer digits-only hero fonts |
 
 ## Tokens

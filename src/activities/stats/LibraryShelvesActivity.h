@@ -97,6 +97,6 @@ class LibraryShelvesActivity final : public Activity, private UiAppHost {
 
   bool entryRefresh = true;
   bool thumbsChecked = false;
-  setka::RefreshCadence cadence;
+  setka::ScreenCadence cadence;
   statsui::CoverPainter covers;
 };

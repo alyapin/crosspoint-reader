@@ -96,10 +96,19 @@ void RecentBooksStore::updatePath(const std::string& oldPath, const std::string&
     return;
   }
   it->path = newPath;
+  it->cache.forget();
   if (!oldCachePath.empty() && !it->coverBmpPath.empty() && it->coverBmpPath.rfind(oldCachePath, 0) == 0) {
     it->coverBmpPath = newCachePath + it->coverBmpPath.substr(oldCachePath.size());
   }
   saveToFile();
+}
+
+void RecentBooksStore::notePosition(const std::string& path, const BookPosition* position) {
+  for (const RecentBook& book : recentBooks) {
+    if (book.path != path) continue;
+    book.cache.note(filesEpoch(), position);
+    return;
+  }
 }
 
 bool RecentBooksStore::isMissing(const RecentBook& book) { return !Storage.exists(book.path.c_str()); }

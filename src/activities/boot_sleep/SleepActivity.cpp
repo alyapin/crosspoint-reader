@@ -26,6 +26,7 @@
 #include "SovaLogo.h"
 #include "activities/reader/ReaderUtils.h"
 #include "components/UITheme.h"
+#include "components/setka/RefreshBudget.h"
 #include "fontIds.h"
 #if !SOVA_LOGO
 #include "images/Logo120.h"
@@ -598,6 +599,7 @@ void releaseSdFontCachesForDecode(const GfxRenderer& renderer) {
 
 void SleepActivity::onEnter() {
   Activity::onEnter();
+  setka::noteHeavyResidue();
 
   const bool renderQuickResume =
       SETTINGS.sleepScreen == CrossPointSettings::SLEEP_SCREEN_MODE::QUICK_RESUME ||
