@@ -1889,6 +1889,11 @@ void EpubReaderActivity::renderBook() {
   buildViewportHeight = viewportHeight;
 
   const ReaderRenderSpec renderSpec = SETTINGS.readerRenderSpec(viewportWidth, viewportHeight);
+  // A build before the page shows stops at that page and the next one; the background builds the
+  // rest. Long builds go a chunk at a time, so the indexing popup is still checked between steps.
+  const auto pagesToBuild = [this](const int page) {
+    return std::clamp(page + 2 - static_cast<int>(section->pageCount), 1, BUILD_PAGES_PER_CHUNK);
+  };
 
   if (!section) {
     const auto filepath = epub->getSpineItem(currentSpineIndex).href;
@@ -2002,7 +2007,8 @@ void EpubReaderActivity::renderBook() {
             if (buildPopupPending && millis() - buildStartMs >= BUILD_POPUP_DEADLINE_MS) {
               showBuildPopup(renderer, pagesUntilFullRefresh);
             }
-            if (!section->buildSomeMore(BUILD_PAGES_PER_CHUNK)) {
+            if (!section->buildSomeMore(anchorJump || offsetJump.has_value() ? BUILD_PAGES_PER_CHUNK
+                                                                             : pagesToBuild(target))) {
               LOG_ERR("ERS", "Failed during incremental section build");
               section.reset();
               buildPopupPending = false;
@@ -2072,7 +2078,7 @@ void EpubReaderActivity::renderBook() {
       return;
     }
     while (!section->isBuildComplete() && section->currentPage >= static_cast<int>(section->pageCount)) {
-      if (!section->buildSomeMore(BUILD_PAGES_PER_CHUNK)) {
+      if (!section->buildSomeMore(pagesToBuild(section->currentPage))) {
         LOG_ERR("ERS", "Failed during incremental section build");
         section.reset();
         showBuildError();
@@ -2082,7 +2088,7 @@ void EpubReaderActivity::renderBook() {
   }
   if (section->isBuilding()) {
     while (!section->isBuildComplete() && section->currentPage >= static_cast<int>(section->pageCount)) {
-      if (!section->buildSomeMore(BUILD_PAGES_PER_CHUNK)) {
+      if (!section->buildSomeMore(pagesToBuild(section->currentPage))) {
         LOG_ERR("ERS", "Failed during incremental section build");
         section.reset();
         showBuildError();
