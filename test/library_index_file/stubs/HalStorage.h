@@ -23,6 +23,7 @@ class HalFile {
   bool isOpen() const { return hasImpl && open; }
   int read(void* dst, size_t len) {
     if (!isOpen() || !data || position + len > data->size()) return 0;
+    reads++;
     std::memcpy(dst, data->data() + position, len);
     position += len;
     return static_cast<int>(len);
@@ -35,6 +36,7 @@ class HalFile {
   }
 
   static void resetInvalidCloseCount() { invalidCloses = 0; }
+  static inline int reads = 0;
   static int invalidCloseCount() { return invalidCloses; }
 
  private:

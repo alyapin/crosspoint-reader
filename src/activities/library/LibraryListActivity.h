@@ -109,7 +109,9 @@ class LibraryListActivity final : public UiTabListActivity {
   int rowFor(int entry) const;
   // fileName, when asked for, is the on-card name the row's icon derives from
   // (the display title may come from metadata and carry no extension).
-  bool rowTextFor(int entry, std::string& title, std::string& author, std::string* fileName = nullptr);
+  // initial, when asked for, is titleInitialFor(entry) from the same record.
+  bool rowTextFor(int entry, std::string& title, std::string& author, std::string* fileName = nullptr,
+                  uint32_t* initial = nullptr);
   uint32_t titleInitialFor(int entry);
   bool buildGroupStarts();
   int groupForBook(int bookEntry) const;
@@ -179,10 +181,24 @@ class LibraryListActivity final : public UiTabListActivity {
   // the densest page, never by the library. Headings get their own storage:
   // the surname-first inversion must not overwrite the author slot, whose raw
   // value the next row's group comparison reads.
+  //
+  // Each book row keeps the entry and rowGeneration it was read under, and the
+  // slots rotate with the window, so a render that overlaps the last one (a
+  // cursor move, a one-row scroll) reads only the rows it has not got.
+  // Anything that changes what an entry shows bumps rowGeneration.
+  struct RowSlot {
+    int entry = -1;
+    uint32_t generation = 0;
+    uint32_t initial = 0;
+    std::string title;
+    std::string author;
+    std::string file;
+  };
   std::vector<freeink::ui::ListItem> winItems;
-  std::vector<std::string> winTitles;
-  std::vector<std::string> winAuthors;
+  std::vector<RowSlot> winRows;
   std::vector<std::string> winHeaders;
+  int winRowsFirst = 0;
+  uint32_t rowGeneration = 0;
 
   // Pinned overlay state: per store entry its RecentAsc row (0xFFFF when the
   // book is not in the index), and the current-direction rows to skip, sorted

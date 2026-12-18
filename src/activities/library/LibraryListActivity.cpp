@@ -15,6 +15,7 @@
 #include <cstdio>
 
 #include "CrossPointSettings.h"
+#include "LibraryRowSlots.h"
 #include "MappedInputManager.h"
 #include "RecentBooksStore.h"
 #include "activities/util/ConfirmationActivity.h"
@@ -198,6 +199,7 @@ void LibraryListActivity::refreshOverlap() {
     overlapRows[overlapCount++] = row;
   }
   std::sort(overlapRows, overlapRows + overlapCount);
+  rowGeneration++;
 }
 
 void LibraryListActivity::openSelectedBook() {
@@ -626,6 +628,7 @@ void LibraryListActivity::restoreExpandedList() {
 // array is allocated once with the exact upper bound and fails back to an
 // explicit message rather than letting vector growth abort the firmware.
 void LibraryListActivity::applyFilter() {
+  const ScopedCleanup invalidateRows{[this] { rowGeneration++; }};
   groupsCollapsed = false;
   groupCount = 0;
   filtered.reset();
@@ -707,10 +710,12 @@ void LibraryListActivity::rebuildActionTrampoline(const fui::ActionEvent&, void*
 // Title and author for one entry, read straight from the index. Only ever
 // called for rows about to be drawn, so at most a screenful of strings exists
 // at once.
-bool LibraryListActivity::rowTextFor(const int entry, std::string& title, std::string& author, std::string* fileName) {
+bool LibraryListActivity::rowTextFor(const int entry, std::string& title, std::string& author, std::string* fileName,
+                                     uint32_t* initial) {
   title.clear();
   author.clear();
   if (fileName) fileName->clear();
+  if (initial) *initial = 0;
   if (entry < pinnedCount()) {
     const auto& books = RECENT_BOOKS.getBooks();
     if (entry < 0 || entry >= static_cast<int>(books.size())) return false;
@@ -728,10 +733,12 @@ bool LibraryListActivity::rowTextFor(const int entry, std::string& title, std::s
     // it has any, and with one spelling chosen per author across the library.
     // Re-parsing the name here would throw that away, and only works while the
     // name still looks like "Title - Author".
-    if (!index.readAuthor(record, author)) author.clear();
+    std::string name;
+    std::string& file = fileName ? *fileName : name;
+    index.readRowText(record, file, author, title);
     // The stored title when the book gave one, the filename otherwise.
-    if (!index.readTitle(record, title) || title.empty()) index.readName(record, title);
-    if (fileName) index.readName(record, *fileName);
+    if (title.empty()) title = file;
+    if (initial) *initial = library::foldedGroupInitial(std::string_view(record.fold, record.foldLen));
   }
   if (title.empty()) title = tr(STR_LIBRARY_UNKNOWN_TITLE);
   return true;
@@ -853,8 +860,7 @@ void LibraryListActivity::buildRows(UiScreen& screen) {
 
   // Keep one extra entry in the reusable window for a clipped trailing row.
   const size_t cap = static_cast<size_t>(nav.visibleRows > 0 ? nav.visibleRows : 1) + 1;
-  if (winTitles.size() < cap) winTitles.resize(cap);
-  if (winAuthors.size() < cap) winAuthors.resize(cap);
+  if (winRows.size() < cap) winRows.resize(cap);
   if (!groupsCollapsed && winHeaders.size() < cap) winHeaders.resize(cap);
   winItems.clear();
   if (winItems.capacity() < cap) winItems.reserve(cap);
@@ -862,15 +868,18 @@ void LibraryListActivity::buildRows(UiScreen& screen) {
   int rows = 0;
   int headers = 0;
   uint32_t previousInitial = 0;
-  std::string rowFile;
-  rowFile.reserve(128);
   // Capture this after syncTabListViewport(), which may clamp nav.top.
   const int windowStart = static_cast<int>(props.topIndex);
+  alignRowSlots(winRows, winRowsFirst, windowStart);
+  winRowsFirst = windowStart;
+  const uint32_t generation = rowGeneration;
   for (int entry = windowStart; entry < count && rows < static_cast<int>(cap); entry++) {
-    std::string& title = winTitles[static_cast<size_t>(rows)];
-    std::string& author = winAuthors[static_cast<size_t>(rows)];
+    RowSlot& slot = winRows[static_cast<size_t>(rows)];
+    std::string& title = slot.title;
+    std::string& author = slot.author;
     fui::ListItem item;
     if (groupsCollapsed) {
+      slot.entry = -1;
       const int bookEntry = groupStarts[entry];
       if (authorGrouped) {
         rowTextFor(bookEntry, title, author);
@@ -879,13 +888,18 @@ void LibraryListActivity::buildRows(UiScreen& screen) {
         formatInitialHeading(titleInitialFor(bookEntry), title);
       }
     } else {
-      if (!rowTextFor(entry, title, author, &rowFile)) continue;
+      if (slot.entry != entry || slot.generation != generation) {
+        slot.entry = -1;
+        if (!rowTextFor(entry, title, author, &slot.file, &slot.initial)) continue;
+        slot.entry = entry;
+        slot.generation = generation;
+      }
       uint32_t initial = 0;
       bool startsGroup = false;
       if (authorGrouped) {
-        startsGroup = rows == 0 || author != winAuthors[static_cast<size_t>(rows - 1)];
+        startsGroup = rows == 0 || author != winRows[static_cast<size_t>(rows - 1)].author;
       } else if (grouped) {
-        initial = titleInitialFor(entry);
+        initial = slot.initial;
         startsGroup = rows == 0 || initial != previousInitial;
         previousInitial = initial;
       }
@@ -902,8 +916,8 @@ void LibraryListActivity::buildRows(UiScreen& screen) {
 
     item.label = title.c_str();
     // Group headings stay bare; every book row gets its file-type icon.
-    if (!groupsCollapsed && !rowFile.empty()) {
-      item.icon = listIconFor(UITheme::getFileIcon(rowFile), setka::kSubtitleRowIcon);
+    if (!groupsCollapsed && !slot.file.empty()) {
+      item.icon = listIconFor(UITheme::getFileIcon(slot.file), setka::kSubtitleRowIcon);
     }
     item.actionValue = static_cast<int16_t>(entry);
     winItems.push_back(item);
