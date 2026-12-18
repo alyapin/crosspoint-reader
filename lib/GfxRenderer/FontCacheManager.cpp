@@ -88,6 +88,11 @@ void FontCacheManager::logStats(const char* label) {
   for (auto& [id, font] : sdCardFonts_) {
     font->logStats(label);
   }
+#if CROSSPOINT_VECTOR_FONTS
+  for (auto& [id, font] : ttfFonts_) {
+    if (font) font->logStats(label);
+  }
+#endif
 }
 
 void FontCacheManager::resetStats() {
@@ -95,6 +100,11 @@ void FontCacheManager::resetStats() {
   for (auto& [id, font] : sdCardFonts_) {
     font->resetStats();
   }
+#if CROSSPOINT_VECTOR_FONTS
+  for (auto& [id, font] : ttfFonts_) {
+    if (font) font->resetStats();
+  }
+#endif
 }
 
 bool FontCacheManager::isScanning() const { return scanMode_ == ScanMode::Scanning; }
@@ -217,6 +227,7 @@ void FontCacheManager::PrewarmScope::endScanAndPrewarm() {
 FontCacheManager::PrewarmScope::~PrewarmScope() {
   if (active_) {
     endScanAndPrewarm();  // no-op if already called
+    manager_->logStats("scope");
     manager_->clearCache();
   }
 }

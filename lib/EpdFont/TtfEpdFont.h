@@ -88,6 +88,9 @@ class TtfEpdFont {
   bool build(const char* utf8);
   bool addCoverage(const char* utf8);
 
+  void logStats(const char* label);
+  void resetStats();
+
  private:
   // A borrowed source file (one per style role that the caller supplies).
   struct Source {
@@ -157,6 +160,8 @@ class TtfEpdFont {
   // sink calls releaseResidentCaches() on every TTF font, and tearing down
   // the very faces mid-fault would be use-after-free.
   bool evictionLocked_ = false;
+  uint32_t glyphHits_ = 0;
+  uint32_t glyphsRasterized_ = 0;
 };
 
 #endif  // CROSSPOINT_VECTOR_FONTS

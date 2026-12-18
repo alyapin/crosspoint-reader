@@ -38,6 +38,9 @@ class FontDecompressor {
     uint32_t peakTempBytes = 0;    // largest temp buffer in prewarm
     uint32_t getBitmapTimeUs = 0;  // cumulative getBitmap time (micros)
     uint32_t getBitmapCalls = 0;   // number of getBitmap calls
+    uint32_t prewarmGlyphs = 0;    // glyphs prewarm was asked for
+    uint32_t prewarmReused = 0;    // of those, already resident
+    uint32_t prewarmDecoded = 0;   // of those, extracted from an inflated group
   };
   void logStats(const char* label = "FDC");
   void resetStats();

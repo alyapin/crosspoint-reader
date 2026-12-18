@@ -334,6 +334,7 @@ int FontDecompressor::prewarmCache(const EpdFontData* fontData, const char* utf8
   }
 
   if (glyphCount == 0) return 0;
+  stats.prewarmGlyphs += glyphCount;
 
   // Step 2: Compute total buffer size and collect unique groups
   uint32_t totalBytes = 0;
@@ -361,7 +362,7 @@ int FontDecompressor::prewarmCache(const EpdFontData* fontData, const char* utf8
     }
   }
 
-  stats.uniqueGroupsAccessed = groupCount;
+  stats.uniqueGroupsAccessed += groupCount;
 
   // Step 3: Allocate page buffer and lookup table for this slot
   slot.buffer = static_cast<uint8_t*>(fiFontMalloc(totalBytes));
@@ -500,6 +501,7 @@ int FontDecompressor::prewarmCache(const EpdFontData* fontData, const char* utf8
       compactSingleGlyph(&tempBuf[slot.glyphs[i].alignedOffset], &slot.buffer[writeOffset], glyph.width, glyph.height);
       slot.glyphs[i].bufferOffset = writeOffset;
       writeOffset += glyph.dataLength;
+      stats.prewarmDecoded++;
     }
 
     fiFontFree(tempBuf);
@@ -516,15 +518,16 @@ int FontDecompressor::prewarmCache(const EpdFontData* fontData, const char* utf8
 void FontDecompressor::resetStats() { stats = Stats{}; }
 
 void FontDecompressor::logStats(const char* label) {
-  const uint32_t total = stats.cacheHits + stats.cacheMisses;
-  LOG_DBG("FDC", "[%s] hits=%lu misses=%lu (%.1f%% hit rate)", label, stats.cacheHits, stats.cacheMisses,
-          total > 0 ? 100.0f * stats.cacheHits / total : 0.0f);
-  LOG_DBG("FDC", "[%s] decompress=%lums groups_accessed=%u", label, stats.decompressTimeMs, stats.uniqueGroupsAccessed);
-  LOG_DBG("FDC", "[%s] mem: pageBuf=%lu pageGlyphs=%lu hotGroup=%lu peakTemp=%lu", label, stats.pageBufferBytes,
-          stats.pageGlyphsBytes, stats.hotGroupBytes, stats.peakTempBytes);
-  if (stats.getBitmapCalls > 0) {
-    LOG_DBG("FDC", "[%s] getBitmap: %lu calls, %luus total, %luus/call avg", label, stats.getBitmapCalls,
-            stats.getBitmapTimeUs, stats.getBitmapTimeUs / stats.getBitmapCalls);
+  if (stats.prewarmGlyphs > 0 || stats.getBitmapCalls > 0) {
+    LOG_DBG("FDC", "[%s] prewarm: glyphs=%u reused=%u decoded=%u groups=%u inflate=%ums | draw: hits=%u misses=%u",
+            label, static_cast<unsigned>(stats.prewarmGlyphs), static_cast<unsigned>(stats.prewarmReused),
+            static_cast<unsigned>(stats.prewarmDecoded), static_cast<unsigned>(stats.uniqueGroupsAccessed),
+            static_cast<unsigned>(stats.decompressTimeMs), static_cast<unsigned>(stats.cacheHits),
+            static_cast<unsigned>(stats.cacheMisses));
+    LOG_DBG("FDC", "[%s] mem: pageBuf=%u pageGlyphs=%u hotGroup=%u peakTemp=%u getBitmap=%uus/%u calls", label,
+            static_cast<unsigned>(stats.pageBufferBytes), static_cast<unsigned>(stats.pageGlyphsBytes),
+            static_cast<unsigned>(stats.hotGroupBytes), static_cast<unsigned>(stats.peakTempBytes),
+            static_cast<unsigned>(stats.getBitmapTimeUs), static_cast<unsigned>(stats.getBitmapCalls));
   }
   resetStats();
 }

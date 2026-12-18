@@ -289,7 +289,10 @@ const EpdGlyph* TtfEpdFont::faultGlyph(Face& f, const uint32_t cp) {
   if (!f.ready) return nullptr;
   {
     const auto it = std::lower_bound(f.cps.begin(), f.cps.end(), cp);
-    if (it != f.cps.end() && *it == cp) return &f.glyphs[f.slot[static_cast<size_t>(it - f.cps.begin())]];
+    if (it != f.cps.end() && *it == cp) {
+      glyphHits_++;
+      return &f.glyphs[f.slot[static_cast<size_t>(it - f.cps.begin())]];
+    }
   }
 
   // Resolve to a glyph ID: cmap first, then the GSUB result for the ligature
@@ -297,6 +300,7 @@ const EpdGlyph* TtfEpdFont::faultGlyph(Face& f, const uint32_t cp) {
   freeink::font::FtFont::GlyphId gid = f.ft.glyphId(cp);
   if (gid == 0 && cp >= 0xFB00u && cp <= 0xFB04u) gid = f.ligGid[cp - 0xFB00u];
   if (gid == 0) return nullptr;
+  glyphsRasterized_++;
 
   // Glyph-ID render at the exact fractional ppem. The metrics pass costs a
   // second glyph load per MISS only (hits come from the cache) and yields the
@@ -465,6 +469,19 @@ bool TtfEpdFont::addCoverage(const char* utf8) {
   const auto* p = reinterpret_cast<const unsigned char*>(utf8);
   while (*p != '\0') faultGlyph(faces_[0], utf8NextCodepoint(&p));
   return true;
+}
+
+void TtfEpdFont::logStats(const char* label) {
+  if (glyphHits_ > 0 || glyphsRasterized_ > 0) {
+    LOG_DBG("TTF", "[%s] %upt glyph hits=%u rasterized=%u", label, static_cast<unsigned>(pointSize_),
+            static_cast<unsigned>(glyphHits_), static_cast<unsigned>(glyphsRasterized_));
+  }
+  resetStats();
+}
+
+void TtfEpdFont::resetStats() {
+  glyphHits_ = 0;
+  glyphsRasterized_ = 0;
 }
 
 #endif  // CROSSPOINT_VECTOR_FONTS
