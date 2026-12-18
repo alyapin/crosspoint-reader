@@ -20,6 +20,8 @@ constexpr char tmpTocBinFile[] = "/toc.bin.tmp";
 // Buffer size for the buildBookBin streams. 3 buffers x 4KB, transient (freed on
 // return); 4KB = 8 SD sectors per transfer, enough to stop the sector-cache thrash.
 constexpr size_t BUILD_IO_BUFFER_SIZE = 4096;
+// Buffer for the sequential spine pass of a load, transient like the above.
+constexpr size_t LOAD_IO_BUFFER_SIZE = 1024;
 // The render task and the main loop both ask for sizes.
 std::mutex sizeWindowLock;
 
@@ -138,6 +140,9 @@ bool BookMetadataCache::beginTocPass() {
               });
     spineFile.seek(0);
     LOG_DBG("BMC", "Using fast index for %d spine items", spineCount);
+  } else {
+    // Wrapper OOM is fine: createTocEntry falls back to unbuffered reads.
+    passIn = makeUniqueNoThrow<serialization::BufferedFileReader>(spineFile, LOAD_IO_BUFFER_SIZE);
   }
 
   // Wrapper OOM is fine: createTocEntry falls back to unbuffered writes.
@@ -148,6 +153,7 @@ bool BookMetadataCache::beginTocPass() {
 bool BookMetadataCache::endTocPass() {
   const bool flushed = !passOut || passOut->flush();
   passOut.reset();
+  passIn.reset();
   if (!flushed) {
     LOG_ERR("BMC", "Failed writing toc tmp file");
   }
@@ -433,9 +439,13 @@ void BookMetadataCache::createTocEntry(const std::string& title, const std::stri
       LOG_DBG("BMC", "createTocEntry: Could not find spine item for TOC href %s", href.c_str());
     }
   } else {
-    spineFile.seek(0);
+    if (passIn) {
+      passIn->seek(0);
+    } else {
+      spineFile.seek(0);
+    }
     for (int i = 0; i < spineCount; i++) {
-      auto spineEntry = readSpineEntry(spineFile);
+      auto spineEntry = passIn ? readSpineEntryFrom(*passIn) : readSpineEntry(spineFile);
       if (spineEntry.href == href) {
         spineIndex = static_cast<int16_t>(i);
         break;
@@ -489,10 +499,11 @@ bool BookMetadataCache::load() {
   windowFirst = -1;
   windowStarts.reserve((spineCount + SIZE_WINDOW - 1) / SIZE_WINDOW);
   const uint32_t lutSize = (static_cast<uint32_t>(spineCount) + tocCount) * sizeof(uint32_t);
-  bookFile.seek(lutOffset + lutSize);
+  serialization::BufferedFileReader spineIn(bookFile, LOAD_IO_BUFFER_SIZE);
+  spineIn.seek(lutOffset + lutSize);
   for (uint16_t i = 0; i < spineCount; i++) {
     if (i % SIZE_WINDOW == 0) windowStarts.push_back(bookSize);
-    bookSize = readSpineEntry(bookFile).cumulativeSize;
+    bookSize = readSpineEntryFrom(spineIn).cumulativeSize;
   }
 
   loaded = true;
@@ -512,6 +523,29 @@ uint32_t BookMetadataCache::getCumulativeSize(const int index) const {
   // A failed read answers the total before the window.
   if (windowFirst != first && !fillWindow(first)) return windowStarts[index / SIZE_WINDOW];
   return window[index - first];
+}
+
+bool BookMetadataCache::readCumulativeSizes(std::vector<uint32_t>& out) const {
+  out.clear();
+  if (!loaded) return false;
+  HalFile file;
+  if (!Storage.openFileForRead("BMC", cachePath + bookBinFile, file)) return false;
+  serialization::BufferedFileReader in(file, LOAD_IO_BUFFER_SIZE);
+  const auto u32 = [&in](uint32_t& v) { return in.read(&v, sizeof(v)) == sizeof(v); };
+  bool ok = in.seek(lutOffset + (static_cast<uint32_t>(spineCount) + tocCount) * sizeof(uint32_t));
+  out.reserve(spineCount);
+  // Spine entry: href length, href, cumulative size, TOC index.
+  for (int i = 0; ok && i < spineCount; i++) {
+    uint32_t hrefLen = 0;
+    uint32_t size = 0;
+    ok = u32(hrefLen) && in.seek(in.position() + hrefLen) && u32(size) && in.seek(in.position() + sizeof(int16_t));
+    out.push_back(size);
+  }
+  if (!ok || out.empty() || out.back() != bookSize) {
+    out.clear();
+    return false;
+  }
+  return true;
 }
 
 bool BookMetadataCache::fillWindow(const int first) const {
