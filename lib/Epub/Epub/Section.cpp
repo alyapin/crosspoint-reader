@@ -634,6 +634,12 @@ uint16_t Section::estimatedTotalPages() const {
   if (!build_) {
     return partial_ ? partialEstimate() : pageCount;  // partial -> extrapolate, finalized -> exact
   }
+  // Fewer pages than the reader's first build chunk are too small a sample: a few pages of a long
+  // chapter, or a short one whose HTML is all read before its pages are laid out.
+  constexpr uint16_t MIN_EXTRAPOLATION_PAGES = 8;
+  if (!partial_ && earlyEstimate_ > 0 && builtPageCount_ < MIN_EXTRAPOLATION_PAGES) {
+    return std::max(pageCount, earlyEstimate_);
+  }
   const uint32_t consumed = build_->bytesConsumed;
   const uint32_t total = build_->totalBytes;
   if (builtPageCount_ == 0 || consumed == 0 || total <= consumed) return partialEstimate();

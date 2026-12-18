@@ -2000,6 +2000,14 @@ void EpubReaderActivity::renderBook() {
             showBuildError();
             return;
           }
+          // Until it has pages enough to extrapolate from, a new chapter counts as the footer counts it before
+          // its layout. A chapter that count keeps within one chunk is laid out a chunk at once, as before.
+          bool shortChapter = false;
+          if (!section->isPartial()) {
+            const uint16_t estimate = bookFooter.chapterEstimate(sectionLayoutKey, currentSpineIndex);
+            section->setEarlyEstimate(estimate);
+            shortChapter = estimate <= BUILD_PAGES_PER_CHUNK;
+          }
           while (!section->isBuildComplete() &&
                  (anchorJump               ? !section->findAnchor(pendingAnchor)
                   : offsetJump.has_value() ? !section->buildReachedVisibleTextOffset(*offsetJump)
@@ -2007,8 +2015,8 @@ void EpubReaderActivity::renderBook() {
             if (buildPopupPending && millis() - buildStartMs >= BUILD_POPUP_DEADLINE_MS) {
               showBuildPopup(renderer, pagesUntilFullRefresh);
             }
-            if (!section->buildSomeMore(anchorJump || offsetJump.has_value() ? BUILD_PAGES_PER_CHUNK
-                                                                             : pagesToBuild(target))) {
+            if (!section->buildSomeMore(anchorJump || offsetJump.has_value() || shortChapter ? BUILD_PAGES_PER_CHUNK
+                                                                                             : pagesToBuild(target))) {
               LOG_ERR("ERS", "Failed during incremental section build");
               section.reset();
               buildPopupPending = false;

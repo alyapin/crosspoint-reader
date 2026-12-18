@@ -90,19 +90,9 @@ BookPageMap::Position BookPageMap::locate(const size_t spine, const uint32_t pag
     current = std::max(livePages, pageIndex + 1);
   }
 
-  uint64_t ratioPages = 0;
-  uint64_t ratioBytes = 0;
-  for (size_t i = 0; i < pages.size(); i++) {
-    const uint32_t count = i == spine ? current : pages[i];
-    if ((i == spine || known(i)) && count > 0 && spineBytes(i) >= MIN_RATIO_BYTES) {
-      ratioPages += count;
-      ratioBytes += spineBytes(i);
-    }
-  }
-  if (ratioBytes == 0) {
-    ratioPages = 1;
-    ratioBytes = DEFAULT_BYTES_PER_PAGE;
-  }
+  uint64_t ratioPages;
+  uint64_t ratioBytes;
+  density(spine, current, ratioPages, ratioBytes);
 
   uint64_t before = 0;
   uint64_t after = 0;
@@ -121,6 +111,32 @@ BookPageMap::Position BookPageMap::locate(const size_t spine, const uint32_t pag
   pos.total = static_cast<uint32_t>(std::max<uint64_t>(before + current + after, pos.page));
   pos.exact = allKnown;
   return pos;
+}
+
+uint32_t BookPageMap::estimatePages(const size_t spine) const {
+  if (spine >= pages.size()) return 0;
+  if (known(spine)) return pages[spine];
+  uint64_t ratioPages;
+  uint64_t ratioBytes;
+  density(spine, 0, ratioPages, ratioBytes);
+  return estimate(spine, ratioPages, ratioBytes);
+}
+
+void BookPageMap::density(const size_t spine, const uint32_t current, uint64_t& ratioPages,
+                          uint64_t& ratioBytes) const {
+  ratioPages = 0;
+  ratioBytes = 0;
+  for (size_t i = 0; i < pages.size(); i++) {
+    const uint32_t count = i == spine ? current : pages[i];
+    if ((i == spine || known(i)) && count > 0 && spineBytes(i) >= MIN_RATIO_BYTES) {
+      ratioPages += count;
+      ratioBytes += spineBytes(i);
+    }
+  }
+  if (ratioBytes == 0) {
+    ratioPages = 1;
+    ratioBytes = DEFAULT_BYTES_PER_PAGE;
+  }
 }
 
 int BookPageMap::nextUnknown(const size_t from) const {

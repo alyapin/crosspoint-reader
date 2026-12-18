@@ -57,6 +57,8 @@ class Section {
     uint32_t smoothedAtConsumed = 0;
   };
   std::unique_ptr<BuildContext> build_;
+  // Reported by estimatedTotalPages() while a fresh build has too few pages to extrapolate from.
+  uint16_t earlyEstimate_ = 0;
   // A page read ahead by readAhead(), until loadPage() asks for it or for another page.
   std::unique_ptr<Page> aheadPage_;
   int aheadIndex_ = -1;
@@ -118,6 +120,8 @@ class Section {
   // estimate (pages so far scaled by totalBytes/bytesConsumed, damped by an EMA) while a giant spine
   // is still building, so "page X of Y" / progress don't read off the small build watermark.
   uint16_t estimatedTotalPages() const;
+  // The count to report until a fresh build has laid out enough pages to extrapolate from.
+  void setEarlyEstimate(const uint16_t pages) { earlyEstimate_ = pages; }
   void abandonBuild();
   // Persist an in-progress build as a partial section file (version sentinel + LUTs +
   // watermark trailer) instead of discarding it, so the next open of this spine can show

@@ -55,6 +55,26 @@ TEST(BookPageMap, FallsBackToDefaultDensityWithoutData) {
   EXPECT_EQ(pos.total, 1u + 10u);  // 25 KB at 2500 bytes per page
 }
 
+TEST(BookPageMap, EstimatePagesIsTheCountAChapterNotLaidOutGets) {
+  auto map = fiveChapters();
+  map.setPages(map.layoutKey(), 1, 16, 0);  // 2500 bytes per page
+  EXPECT_EQ(map.estimatePages(1), 16u);
+  EXPECT_EQ(map.estimatePages(3), 24u);
+  EXPECT_EQ(map.estimatePages(0), 1u);
+
+  // Opened at that count, a chapter leaves the book total as it was before.
+  const auto before = map.locate(1, 15, 16, true);
+  const auto opened = map.locate(3, 0, map.estimatePages(3), false);
+  EXPECT_EQ(opened.total, before.total);
+}
+
+TEST(BookPageMap, EstimatePagesFallsBackToDefaultDensity) {
+  BookPageMap map;
+  map.reset({500, 25500}, 1);
+  EXPECT_EQ(map.estimatePages(1), 10u);
+  EXPECT_EQ(map.estimatePages(2), 0u);
+}
+
 TEST(BookPageMap, UnknownChaptersHaveAtLeastOnePage) {
   BookPageMap map;
   map.reset({40000, 40100, 40100}, 1);  // a 100-byte chapter and an empty one

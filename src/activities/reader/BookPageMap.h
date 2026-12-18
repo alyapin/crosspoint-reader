@@ -38,6 +38,8 @@ class BookPageMap {
   // pageIndex is zero-based within `spine`; livePages is that chapter's best
   // known count (Section::estimatedTotalPages), exact when liveExact.
   Position locate(size_t spine, uint32_t pageIndex, uint32_t livePages, bool liveExact) const;
+  // `spine`'s count as locate() takes it for a chapter not laid out: known, or estimated.
+  uint32_t estimatePages(size_t spine) const;
 
   // Visible characters per full page over the laid-out chapters; 0 until
   // enough pages are known for a stable figure.
@@ -57,6 +59,8 @@ class BookPageMap {
  private:
   uint32_t spineBytes(size_t spine) const;
   uint32_t estimate(size_t spine, uint64_t ratioPages, uint64_t ratioBytes) const;
+  // Pages per byte over the known chapters, `spine` counted as `current` pages.
+  void density(size_t spine, uint32_t current, uint64_t& ratioPages, uint64_t& ratioBytes) const;
 
   std::vector<uint32_t> ends;
   std::vector<uint16_t> pages;
