@@ -7,11 +7,14 @@
 #include <MemoryManager.h>
 #include <Serialization.h>
 
+#include <algorithm>
+#include <cstdlib>
 #include <cstring>
 #include <string_view>
 
 #include "../../../../src/fontIds.h"
 #include "../CjkBreaks.h"
+#include "WordInkSpan.h"
 
 size_t TextBlock::arenaSize(const uint16_t wordCount, const bool hasFocus, const uint16_t textBytes) {
   // Layout documented in TextBlock.h: 16-bit arrays first, then 8-bit arrays, then text.
@@ -319,7 +322,22 @@ void TextBlock::render(const GfxRenderer& renderer, const int sectionFontId, con
   // not once per word.
   const int rubyShift = getRubyShift(ascender);
 
+  // Grayscale band pass: skip words whose ink cannot reach the band. Only x is bounded (y spans the screen),
+  // so this acts where bands cross the line (portrait). Ruby can overhang its base and a decorated word
+  // extends a shared line, so those always draw.
+  const bool cullWords =
+      !scanning && !blockHasRuby && renderer.isStripActive() && std::is_sorted(xposArr, xposArr + numWords);
+  const int cullPad = 2 * ascender + std::abs(tracking);
+  const int screenBottom = renderer.getScreenHeight() - 1;
+
   for (uint16_t i = 0; i < numWords; i++) {
+    if (cullWords && !EpdFontFamily::hasTextDecoration(wordStyle(i))) {
+      const WordInkSpan span = wordInkSpan(xposArr, numWords, i, cullPad);
+      if (!renderer.glyphIntersectsStrip(x + span.left, 0, x + span.right, screenBottom)) {
+        flushDecorations();
+        continue;
+      }
+    }
     const char* word = wordText(i);
     const int wordX = xposArr[i] + x;
     const EpdFontFamily::Style currentStyle = wordStyle(i);

@@ -10,6 +10,7 @@
 #include <set>
 #include <string>
 #include <tuple>
+#include <vector>
 
 namespace BidiUtils {
 enum class BidiBaseDir : signed char { AUTO = -1, LTR = 0, RTL = 1 };
@@ -51,8 +52,19 @@ class GfxRenderer {
     top = 10;
     return true;
   }
-  void drawText(int, int, int, const char*, bool, EpdFontFamily::Style,
-                BidiUtils::BidiBaseDir = BidiUtils::BidiBaseDir::AUTO, int8_t = 0) const {}
+  mutable std::vector<std::string> drawnTexts;
+  void drawText(int, int, int, const char* text, bool, EpdFontFamily::Style,
+                BidiUtils::BidiBaseDir = BidiUtils::BidiBaseDir::AUTO, int8_t = 0) const {
+    drawnTexts.emplace_back(text);
+  }
+  // Tiled grayscale band as a logical x range, the way portrait bands cross a line.
+  bool stripActive = false;
+  int bandLeft = 0;
+  int bandRight = 0;
+  bool isStripActive() const { return stripActive; }
+  bool glyphIntersectsStrip(int x0, int, int x1, int) const {
+    return !stripActive || (x1 >= bandLeft && x0 <= bandRight);
+  }
   int getTextWidth(int font, const char* text, EpdFontFamily::Style style,
                    BidiUtils::BidiBaseDir = BidiUtils::BidiBaseDir::AUTO) const {
     return getTextAdvanceX(font, text, style);
