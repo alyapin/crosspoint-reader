@@ -40,18 +40,27 @@ void putBytes(std::vector<uint8_t>& out, const std::string& bytes) {
   out.insert(out.end(), bytes.begin(), bytes.end());
 }
 
+// Central directory offset from the end record, which the test EPUBs end with (no archive comment).
+uint32_t centralDirectoryOffsetOf(const std::vector<uint8_t>& bytes) {
+  const uint8_t* end = bytes.data() + bytes.size() - 22;
+  return end[16] | end[17] << 8 | end[18] << 16 | static_cast<uint32_t>(end[19]) << 24;
+}
+
 // Minimal zip writer: local headers, central directory, end of central directory.
 class ZipBuilder {
  public:
   ZipBuilder& addStored(const std::string& name, const std::string& content, const std::string& extra = "",
                         const std::string& comment = "") {
     entries.push_back({name, std::vector<uint8_t>(content.begin(), content.end()),
-                       static_cast<uint32_t>(content.size()), METHOD_STORED, extra, comment, 0});
+                       static_cast<uint32_t>(content.size()), METHOD_STORED, extra, comment, 0, 0});
     return *this;
   }
 
-  ZipBuilder& addDeflated(const std::string& name, const std::vector<uint8_t>& raw, uint32_t uncompressedSize) {
-    entries.push_back({name, raw, uncompressedSize, METHOD_DEFLATED, "", "", 0});
+  // dataDescriptor: flag bit 3, sizes zero in the local header and written after the data.
+  ZipBuilder& addDeflated(const std::string& name, const std::vector<uint8_t>& raw, uint32_t uncompressedSize,
+                          bool dataDescriptor = false) {
+    entries.push_back(
+        {name, raw, uncompressedSize, METHOD_DEFLATED, "", "", dataDescriptor ? uint16_t{8} : uint16_t{0}, 0});
     return *this;
   }
 
@@ -61,24 +70,31 @@ class ZipBuilder {
       entry.localOffset = static_cast<uint32_t>(out.size());
       putLe32(out, 0x04034b50);
       putLe16(out, 20);  // version needed
-      putLe16(out, 0);   // flags
+      putLe16(out, entry.flags);
       putLe16(out, entry.method);
       putLe32(out, 0);  // time + date
       putLe32(out, 0);  // crc, not checked by the reader
-      putLe32(out, static_cast<uint32_t>(entry.data.size()));
-      putLe32(out, entry.uncompressedSize);
+      const bool descriptor = entry.flags & 8;
+      putLe32(out, descriptor ? 0 : static_cast<uint32_t>(entry.data.size()));
+      putLe32(out, descriptor ? 0 : entry.uncompressedSize);
       putLe16(out, static_cast<uint16_t>(entry.name.size()));
       putLe16(out, static_cast<uint16_t>(entry.extra.size()));
       putBytes(out, entry.name);
       putBytes(out, entry.extra);
       out.insert(out.end(), entry.data.begin(), entry.data.end());
+      if (descriptor) {
+        putLe32(out, 0x08074b50);
+        putLe32(out, 0);  // crc
+        putLe32(out, static_cast<uint32_t>(entry.data.size()));
+        putLe32(out, entry.uncompressedSize);
+      }
     }
     centralDirOffset = static_cast<uint32_t>(out.size());
     for (const auto& entry : entries) {
       putLe32(out, 0x02014b50);
       putLe16(out, 20);  // version made by
       putLe16(out, 20);  // version needed
-      putLe16(out, 0);   // flags
+      putLe16(out, entry.flags);
       putLe16(out, entry.method);
       putLe32(out, 0);  // time + date
       putLe32(out, 0);  // crc
@@ -117,6 +133,7 @@ class ZipBuilder {
     uint16_t method;
     std::string extra;
     std::string comment;
+    uint16_t flags;
     uint32_t localOffset;
   };
   std::vector<Entry> entries;
@@ -364,7 +381,11 @@ TEST_F(ZipFileTest, IndexReadsTheSameBytesAsTheScanForEveryEntryOfTheTestEpubs) 
     if (file.path().extension() != ".epub") continue;
     books++;
     std::ifstream in(file.path(), std::ios::binary);
-    Storage.setFile(path, std::vector<uint8_t>(std::istreambuf_iterator<char>(in), {}));
+    std::vector<uint8_t> bytes(std::istreambuf_iterator<char>(in), {});
+    ASSERT_GE(bytes.size(), 22u) << file.path();
+    ASSERT_EQ(std::memcmp(bytes.data() + bytes.size() - 22, "PK\x05\x06", 4), 0) << file.path();
+    centralDirOffset = centralDirectoryOffsetOf(bytes);
+    Storage.setFile(path, std::move(bytes));
 
     ZipIndex index;
     ASSERT_TRUE(ZipFile(path).buildIndex(index)) << file.path();
@@ -374,7 +395,9 @@ TEST_F(ZipFileTest, IndexReadsTheSameBytesAsTheScanForEveryEntryOfTheTestEpubs) 
       SCOPED_TRACE(file.path().filename().string() + ": " + name);
       const std::string scanned = readVia(nullptr, name);
       EXPECT_EQ(scanned.rfind("<", 0), std::string::npos);
+      HalFile::readOffsets.clear();
       EXPECT_EQ(readVia(&index, name), scanned);
+      EXPECT_FALSE(touchedCentralDirectory());
     }
     EXPECT_EQ(readVia(&index, "META-INF/encryption.xml"), "<missing>");
     EXPECT_FALSE(index.contains("META-INF/encryption.xml"));
@@ -424,16 +447,23 @@ TEST_F(ZipFileTest, IndexedReadsScanAgainWhenTheArchiveChanged) {
   ZipIndex index;
   ASSERT_TRUE(ZipFile(path).buildIndex(index));
   EXPECT_EQ(readVia(&index, "a.txt"), "4:aaaa");
+  size_t size = 0;
+  ZipFile matching(path, &index);
+  uint8_t* data = matching.readFileToMemory("b.txt", &size);
+  ASSERT_NE(data, nullptr);
+  free(data);
+  EXPECT_TRUE(matching.usesIndex());
 
   // Same archive size, entries swapped: the remembered offsets now hold the other name.
   ZipBuilder swapped;
   swapped.addStored("b.txt", "BBBB").addStored("a.txt", "AAAA");
   install(swapped);
-  size_t size = 0;
-  uint8_t* data = ZipFile(path, &index).readFileToMemory("a.txt", &size);
+  ZipFile stale(path, &index);
+  data = stale.readFileToMemory("a.txt", &size);
   ASSERT_NE(data, nullptr);
   EXPECT_EQ(std::string(reinterpret_cast<char*>(data), size), "AAAA");
   free(data);
+  EXPECT_FALSE(stale.usesIndex());
   VectorSink b;
   ASSERT_TRUE(ZipFile(path, &index).readFileToStream("b.txt", b, 8));
   EXPECT_EQ(b.text(), "BBBB");
@@ -490,9 +520,46 @@ TEST_F(ZipFileTest, IndexRefusesDirectoriesItCannotHold) {
   bytes[bytes.size() - 22 + 10] = 1;
   Storage.setFile(path, bytes);
   EXPECT_FALSE(ZipFile(path).buildIndex(index));
+  // ... or more.
+  bytes[bytes.size() - 22 + 10] = 3;
+  Storage.setFile(path, bytes);
+  EXPECT_FALSE(ZipFile(path).buildIndex(index));
 
   Storage.setFile(path, std::vector<uint8_t>(64, 0));
   EXPECT_FALSE(ZipFile(path).buildIndex(index));
+}
+
+TEST_F(ZipFileTest, IndexIsNotBuiltFromADirectoryCutShortByAFailedRead) {
+  ZipBuilder builder;
+  for (int i = 0; i < 100; i++) builder.addStored("OEBPS/item" + std::to_string(i) + ".xhtml", "x");
+  install(builder);
+  ZipIndex index;
+  ASSERT_TRUE(ZipFile(path).buildIndex(index));
+  // The end record (in the last 1 KB) and the first read window of the directory arrive, reads between them fail.
+  HalFile::failReadsFrom = centralDirOffset + 1;
+  HalFile::failReadsTo = endOfDirectoryOffset + 22 - 1024;
+  EXPECT_FALSE(ZipFile(path).buildIndex(index));
+  EXPECT_EQ(index.size(), 0);
+}
+
+TEST_F(ZipFileTest, IndexReadsEntriesWithDataDescriptorsWithoutTheDirectory) {
+  ZipBuilder builder;
+  builder.addStored("mimetype", "application/epub+zip")
+      .addDeflated("OEBPS/chapter.xhtml", DEFLATED_BYTES, static_cast<uint32_t>(DEFLATED_TEXT.size()), true)
+      .addStored("META-INF/encryption.xml", "<encryption/>");
+  install(builder);
+  ZipIndex index;
+  ASSERT_TRUE(ZipFile(path).buildIndex(index));
+  EXPECT_TRUE(index.contains("META-INF/encryption.xml"));
+  for (const std::string name : {"mimetype", "OEBPS/chapter.xhtml", "META-INF/encryption.xml"}) {
+    SCOPED_TRACE(name);
+    const std::string scanned = readVia(nullptr, name);
+    EXPECT_EQ(scanned.rfind("<", 0), std::string::npos);
+    HalFile::readOffsets.clear();
+    EXPECT_EQ(readVia(&index, name), scanned);
+    EXPECT_FALSE(touchedCentralDirectory());
+  }
+  EXPECT_EQ(readVia(&index, "OEBPS/chapter.xhtml"), std::to_string(DEFLATED_TEXT.size()) + ":" + DEFLATED_TEXT);
 }
 
 }  // namespace

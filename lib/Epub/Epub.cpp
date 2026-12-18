@@ -625,7 +625,8 @@ bool Epub::openProtection() {
   return true;
 }
 
-bool Epub::load(const bool buildIfMissing, const bool skipLoadingCss, const bool mayConvertFb2) {
+bool Epub::load(const bool buildIfMissing, const bool skipLoadingCss, const bool mayConvertFb2,
+                const bool indexArchive) {
   LOG_DBG("EBP", "Loading ePub: %s", filepath.c_str());
 
   if (archivePath != filepath && (buildIfMissing || Storage.exists((cachePath + "/book.bin").c_str())) &&
@@ -633,7 +634,7 @@ bool Epub::load(const bool buildIfMissing, const bool skipLoadingCss, const bool
     return false;
   }
   zipIndex.reset();
-  if (!Txt::isTxtOrMd(filepath)) {
+  if (indexArchive && !Txt::isTxtOrMd(filepath)) {
     zipIndex = makeUniqueNoThrow<ZipIndex>();
     if (zipIndex && !ZipFile(archivePath).buildIndex(*zipIndex)) zipIndex.reset();
   }
@@ -1283,7 +1284,9 @@ uint8_t* Epub::readItemContentsToBytes(const std::string& itemHref, size_t* size
     return content;
   }
 
-  const auto content = ZipFile(archivePath, zipIndex.get()).readFileToMemory(path.c_str(), size, trailingNullByte);
+  ZipFile zip(archivePath, zipIndex.get());
+  const auto content = zip.readFileToMemory(path.c_str(), size, trailingNullByte);
+  if (!zip.usesIndex()) zipIndex.reset();
   if (!content) {
     LOG_DBG("EBP", "Failed to read item %s", path.c_str());
     return nullptr;
@@ -1316,7 +1319,10 @@ bool Epub::readItemContentsToStream(const std::string& itemHref, Print& out, con
     return true;
   }
 
-  return ZipFile(archivePath, zipIndex.get()).readFileToStream(path.c_str(), out, chunkSize, allowEarlyStop);
+  ZipFile zip(archivePath, zipIndex.get());
+  const bool ok = zip.readFileToStream(path.c_str(), out, chunkSize, allowEarlyStop);
+  if (!zip.usesIndex()) zipIndex.reset();
+  return ok;
 }
 
 bool Epub::extractItemToFile(const std::string& itemHref, const std::string& destPath) const {

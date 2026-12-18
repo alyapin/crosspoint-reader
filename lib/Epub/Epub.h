@@ -34,8 +34,8 @@ class Epub {
   // The ZIP the book is read from: the file itself, or for FB2 the EPUB
   // transcoded into the cache. Identity (cache key, path) stays `filepath`.
   std::string archivePath;
-  // Directory of archivePath read at load(); null when it was not built.
-  std::unique_ptr<ZipIndex> zipIndex;
+  // Directory of archivePath read at load(); null when not built or once it stopped matching the archive.
+  mutable std::unique_ptr<ZipIndex> zipIndex;
   // the base path for items in the EPUB file
   std::string contentBasePath;
   // Uniq cache key based on filepath
@@ -68,8 +68,10 @@ class Epub {
   ~Epub();
   std::string& getBasePath() { return contentBasePath; }
   // Only the reader passes mayConvertFb2: an FB2 is converted (or converted again
-  // after a converter change) nowhere else.
-  bool load(bool buildIfMissing = true, bool skipLoadingCss = false, bool mayConvertFb2 = false);
+  // after a converter change) nowhere else. indexArchive keeps the archive directory
+  // in memory (up to 12 KB) for the reader's lookups.
+  bool load(bool buildIfMissing = true, bool skipLoadingCss = false, bool mayConvertFb2 = false,
+            bool indexArchive = false);
   bool loadMetadata(std::string& title, std::string& author);
   bool loadSyncMetadata(SyncMetadata& metadata);
   bool clearCache() const;

@@ -96,6 +96,8 @@ class ZipFile {
   // `index`, when given, must describe this archive and outlive the ZipFile.
   explicit ZipFile(const std::string& filePath, const ZipIndex* index = nullptr) : filePath(filePath), index(index) {}
   ~ZipFile() = default;
+  // False once an index entry did not match the archive; its owner should drop that index.
+  bool usesIndex() const { return index != nullptr; }
   // Zip file can be opened and closed by hand in order to allow for quick calculation of inflated file size
   // It is NOT recommended to pre-open it for any kind of inflation due to memory constraints
   bool isOpen() const { return !!file; }
@@ -103,7 +105,8 @@ class ZipFile {
   bool close();
   bool loadAllFileStatSlims();
   // Fills `out` from the central directory in a few buffered reads. False (out empty) above
-  // ZipIndex::MAX_ENTRIES entries, with more entries than the end record claims, or out of memory.
+  // ZipIndex::MAX_ENTRIES entries, unless the directory reads as exactly the entries the end record
+  // claims, or out of memory.
   bool buildIndex(ZipIndex& out);
   bool getInflatedFileSize(const char* filename, size_t* size);
   // Batch lookup: scan ZIP central dir once and fill sizes for matching targets.

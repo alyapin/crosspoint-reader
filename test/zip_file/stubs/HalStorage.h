@@ -40,6 +40,7 @@ class HalFile : public Print {
   int read(void* dst, size_t len) {
     if (!data) return -1;
     readOffsets.push_back(pos);
+    if (pos >= failReadsFrom && pos < failReadsTo) return 0;
     const size_t remaining = data->size() - pos;
     const size_t count = len < remaining ? len : remaining;
     std::memcpy(dst, data->data() + pos, count);
@@ -57,6 +58,9 @@ class HalFile : public Print {
   explicit operator bool() const { return isOpen(); }
 
   static inline std::vector<size_t> readOffsets;
+  // Reads starting in [failReadsFrom, failReadsTo) return no bytes, as a failing card would.
+  static inline size_t failReadsFrom = 0;
+  static inline size_t failReadsTo = 0;
 
  private:
   const std::vector<uint8_t>* data = nullptr;
@@ -83,6 +87,7 @@ class HalStorage {
     fileData = std::move(bytes);
     openCount = 0;
     HalFile::readOffsets.clear();
+    HalFile::failReadsFrom = HalFile::failReadsTo = 0;
   }
 
   int openCount = 0;

@@ -175,35 +175,42 @@ bool ZipFile::buildIndex(ZipIndex& out) {
     return window.get();
   };
 
-  // Walks the directory as the lookup scan does, so both find the same entries.
+  // Walks the directory as the lookup scan does, so both find the same entries. It ends where
+  // no further record can be read, which for a whole directory is just past its last entry.
+  uint16_t walked = 0;
   uint16_t count = 0;
   uint32_t pos = zipDetails.centralDirOffset;
   while (const uint8_t* header = view(pos, CENTRAL_HEADER_BYTES)) {
     if (readLe32(header) != CENTRAL_HEADER_SIGNATURE) break;
+    if (walked++ == capacity) {
+      LOG_ERR("ZIP", "Central directory holds more than its %u entries", capacity);
+      return false;
+    }
     const uint16_t nameLen = readLe16(header + 28);
     const uint32_t next = pos + CENTRAL_HEADER_BYTES + nameLen + readLe16(header + 30) + readLe16(header + 32);
     if (nameLen < MAX_NAME_BYTES) {
       const uint8_t* record = view(pos, CENTRAL_HEADER_BYTES + nameLen);
-      if (!record) break;
-      if (count == capacity) {
-        LOG_ERR("ZIP", "Central directory holds more than its %u entries", capacity);
-        return false;
-      }
-      entries[count++] = {fnvHash64(reinterpret_cast<const char*>(record + CENTRAL_HEADER_BYTES), nameLen),
-                          readLe32(record + 42),
-                          readLe32(record + 20),
-                          readLe32(record + 24),
-                          nameLen,
-                          readLe16(record + 10)};
+      if (!record) return false;
+      const ZipIndex::Entry entry = {fnvHash64(reinterpret_cast<const char*>(record + CENTRAL_HEADER_BYTES), nameLen),
+                                     readLe32(record + 42),
+                                     readLe32(record + 20),
+                                     readLe32(record + 24),
+                                     nameLen,
+                                     readLe16(record + 10)};
+      // After its equals, so a duplicated name resolves to its first directory entry, as the scan does.
+      ZipIndex::Entry* const end = entries.get() + count++;
+      ZipIndex::Entry* const slot = std::upper_bound(
+          entries.get(), end, entry,
+          [](const ZipIndex::Entry& a, const ZipIndex::Entry& b) { return ZipIndex::before(a, b.hash, b.nameLen); });
+      std::move_backward(slot, end, end + 1);
+      *slot = entry;
     }
     pos = next;
   }
-
-  window.reset();
-  // Stable, so a duplicated name resolves to its first directory entry, as the scan does.
-  std::stable_sort(entries.get(), entries.get() + count, [](const ZipIndex::Entry& a, const ZipIndex::Entry& b) {
-    return ZipIndex::before(a, b.hash, b.nameLen);
-  });
+  if (walked != capacity) {
+    LOG_ERR("ZIP", "Central directory read ended after %u of %u entries", walked, capacity);
+    return false;
+  }
 
   out.entries = std::move(entries);
   out.count = count;
@@ -359,7 +366,7 @@ long ZipFile::findData(const char* filename, FileStatSlim* fileStat) {
     const long offset = getDataOffset(*fileStat, filename);
     if (offset >= 0) return offset;
   }
-  LOG_ERR("ZIP", "Index entry for %s does not match the archive, scanning", filename);
+  LOG_DBG("ZIP", "Index entry for %s does not match the archive, scanning", filename);
   index = nullptr;
   if (!loadFileStatSlim(filename, fileStat)) return -1;
   return getDataOffset(*fileStat);
