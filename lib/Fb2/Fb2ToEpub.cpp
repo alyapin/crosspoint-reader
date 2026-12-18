@@ -843,7 +843,8 @@ struct Fb2ToEpub::Pass {
       return;
     }
     const auto it = self.binaries.find(id);
-    if (it == self.binaries.end() || !it->second.extension) return;
+    if (it == self.binaries.end() || !it->second.extension || it->second.written) return;
+    it->second.written = true;
     char name[40];
     snprintf(name, sizeof(name), "OEBPS/img%u.%s", static_cast<unsigned>(it->second.index), it->second.extension);
     if (!out->beginFile(name)) {

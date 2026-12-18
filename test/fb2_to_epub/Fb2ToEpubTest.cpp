@@ -704,6 +704,37 @@ TEST(Fb2ToEpub, ReadsNoCoverWhenThereIsNone) {
   EXPECT_TRUE(out.order.empty() || out.order == std::vector<std::string>{"cover.jpg"});
 }
 
+TEST(Fb2ToEpub, WritesARepeatedBinaryIdOnceAsItsFirstBinary) {
+  // A thumbnail after the full-size cover under the cover's id, as in a real book.
+  StringInput input(
+      "<FictionBook xmlns:l=\"x\"><description><title-info><book-title>К</book-title>"
+      "<coverpage><image l:href=\"#cover.jpg\"/></coverpage></title-info></description>"
+      "<body><section><p>текст</p><image l:href=\"#pic.png\"/></section></body>" +
+      COVER_BINARY +
+      "<binary id=\"pic.png\" content-type=\"image/png\">iVBORw==</binary>"
+      "<binary id=\"cover.jpg\" content-type=\"image/jpeg\">/9j/4HRodW1i</binary></FictionBook>");
+  MapOutput out;
+  Fb2ToEpub converter;
+  ASSERT_TRUE(converter.convert(input, out));
+  const std::vector<std::string> expected = {"mimetype",          "META-INF/container.xml", "OEBPS/style.css",
+                                             "OEBPS/cover.xhtml", "OEBPS/s1.xhtml",         "OEBPS/img0.jpg",
+                                             "OEBPS/img1.png",    "OEBPS/content.opf",      "OEBPS/toc.ncx"};
+  EXPECT_EQ(out.order, expected);
+  EXPECT_EQ(out.files["OEBPS/img0.jpg"], COVER_BYTES);
+  EXPECT_EQ(out.files["OEBPS/img1.png"], "\x89PNG");
+  EXPECT_TRUE(contains(out.files["OEBPS/cover.xhtml"], "<img src=\"img0.jpg\" alt=\"\"/>"));
+  EXPECT_TRUE(contains(out.files["OEBPS/s1.xhtml"], "<img src=\"img1.png\" alt=\"\"/>"));
+  const std::string& opf = out.files["OEBPS/content.opf"];
+  EXPECT_TRUE(contains(opf, "<item id=\"img0\" href=\"img0.jpg\" media-type=\"image/jpeg\"/>"));
+  EXPECT_TRUE(contains(opf, "<item id=\"img1\" href=\"img1.png\" media-type=\"image/png\"/>"));
+  EXPECT_FALSE(contains(opf, "img2"));
+  // The library's cover is the same first binary.
+  StringInput coverInput(input.doc);
+  MapOutput cover;
+  EXPECT_STREQ(Fb2ToEpub::readCover(coverInput, cover), "jpg");
+  EXPECT_EQ(cover.files["cover.jpg"], COVER_BYTES);
+}
+
 TEST(Fb2ToEpub, InlineAndBlockImages) {
   StringInput input(
       "<FictionBook xmlns:l=\"x\"><body><section><image l:href=\"#a\"/><p>до <image l:href=\"#a\"/> после</p>"
