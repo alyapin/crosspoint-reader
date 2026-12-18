@@ -137,6 +137,8 @@ class Section {
   std::unique_ptr<Page> loadPage(int page);
   // Reads `page` now and keeps it for the loadPage() call that asks for it next.
   const Page* readAhead(int page);
+  // Frees the page readAhead() kept, for a build that needs the heap; startBuild() does it too.
+  void releaseReadAhead();
 
   std::string getTextFromSectionFile();
 

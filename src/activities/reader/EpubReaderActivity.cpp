@@ -497,6 +497,10 @@ void EpubReaderActivity::bookPagerTick() {
   const int nextSpine = countPages ? bookFooter.nextSpineToPaginate(currentSpineIndex) : aheadReady ? -1 : ahead;
   pagerHasWork = pagerSection || nextSpine >= 0;
   if (millis() - lastRenderCompleteMs < PAGER_IDLE_MS) return;
+#if !BOARD_HAS_PSRAM
+  // The off-screen build needs the heap more than the next turn needs its page kept; freed before the heap gate.
+  if (pagerHasWork) section->releaseReadAhead();
+#endif
   if (buttonContactClosed() || anyButtonPressed() || pendingTurns.pending() || !buildTickHeapGate()) return;
   if (!pagerHasWork) return;
   // Input is read between parse steps only. At the C3's 10 MHz idle clock one step outlasts a click,

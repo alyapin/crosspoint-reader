@@ -308,6 +308,7 @@ bool Section::startBuild(const ReaderRenderSpec& spec, const std::function<void(
     LOG_ERR("SCT", "startBuild called while a build is already active");
     return false;
   }
+  releaseReadAhead();
   // Reclaim rebuildable font caches before CSS and layout allocations.
   if (auto* fontCache = renderer.getFontCacheManager(); fontCache && releaseFontCaches) {
     fontCache->releaseSdFontCaches();
@@ -938,6 +939,8 @@ const Page* Section::readAhead(const int page) {
   aheadIndex_ = page;
   return aheadPage_.get();
 }
+
+void Section::releaseReadAhead() { aheadPage_.reset(); }
 
 std::string Section::getTextFromSectionFile() {
   std::string fullText;
