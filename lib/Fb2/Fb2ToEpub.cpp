@@ -838,7 +838,8 @@ struct Fb2ToEpub::Pass {
     if (!id || !*id) return;
     if (measuring()) {
       if (self.binaries.size() >= MAX_BINARIES || !idFits(id)) return;
-      const Binary binary{static_cast<uint16_t>(self.binaries.size()), imageExtension(attribute(atts, "content-type"))};
+      const Binary binary{static_cast<uint16_t>(self.binaries.size()), false,
+                          imageExtension(attribute(atts, "content-type"))};
       self.binaries.emplace(id, binary);
       return;
     }

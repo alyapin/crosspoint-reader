@@ -100,8 +100,8 @@ class Fb2ToEpub {
 
   struct Binary {
     uint16_t index;
-    const char* extension;  // nullptr: not an image the reader can show
     bool written = false;   // a binary repeating an id is not written again
+    const char* extension;  // nullptr: not an image the reader can show
   };
   struct TocEntry {
     uint16_t file;

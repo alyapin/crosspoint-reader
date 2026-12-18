@@ -705,34 +705,37 @@ TEST(Fb2ToEpub, ReadsNoCoverWhenThereIsNone) {
 }
 
 TEST(Fb2ToEpub, WritesARepeatedBinaryIdOnceAsItsFirstBinary) {
-  // A thumbnail after the full-size cover under the cover's id, as in a real book.
-  StringInput input(
+  // A thumbnail after the full-size cover under the cover's id, as in a real book, then another image.
+  const std::string doc =
       "<FictionBook xmlns:l=\"x\"><description><title-info><book-title>К</book-title>"
       "<coverpage><image l:href=\"#cover.jpg\"/></coverpage></title-info></description>"
       "<body><section><p>текст</p><image l:href=\"#pic.png\"/></section></body>" +
       COVER_BINARY +
-      "<binary id=\"pic.png\" content-type=\"image/png\">iVBORw==</binary>"
-      "<binary id=\"cover.jpg\" content-type=\"image/jpeg\">/9j/4HRodW1i</binary></FictionBook>");
-  MapOutput out;
-  Fb2ToEpub converter;
-  ASSERT_TRUE(converter.convert(input, out));
+      "<binary id=\"cover.jpg\" content-type=\"image/jpeg\">/9j/4HRodW1i</binary>"
+      "<binary id=\"pic.png\" content-type=\"image/png\">iVBORw==</binary></FictionBook>";
   const std::vector<std::string> expected = {"mimetype",          "META-INF/container.xml", "OEBPS/style.css",
                                              "OEBPS/cover.xhtml", "OEBPS/s1.xhtml",         "OEBPS/img0.jpg",
                                              "OEBPS/img1.png",    "OEBPS/content.opf",      "OEBPS/toc.ncx"};
-  EXPECT_EQ(out.order, expected);
-  EXPECT_EQ(out.files["OEBPS/img0.jpg"], COVER_BYTES);
-  EXPECT_EQ(out.files["OEBPS/img1.png"], "\x89PNG");
-  EXPECT_TRUE(contains(out.files["OEBPS/cover.xhtml"], "<img src=\"img0.jpg\" alt=\"\"/>"));
-  EXPECT_TRUE(contains(out.files["OEBPS/s1.xhtml"], "<img src=\"img1.png\" alt=\"\"/>"));
-  const std::string& opf = out.files["OEBPS/content.opf"];
-  EXPECT_TRUE(contains(opf, "<item id=\"img0\" href=\"img0.jpg\" media-type=\"image/jpeg\"/>"));
-  EXPECT_TRUE(contains(opf, "<item id=\"img1\" href=\"img1.png\" media-type=\"image/png\"/>"));
-  EXPECT_FALSE(contains(opf, "img2"));
-  // The library's cover is the same first binary.
-  StringInput coverInput(input.doc);
-  MapOutput cover;
-  EXPECT_STREQ(Fb2ToEpub::readCover(coverInput, cover), "jpg");
-  EXPECT_EQ(cover.files["cover.jpg"], COVER_BYTES);
+  for (const size_t chunk : {size_t{1}, size_t{7}}) {
+    StringInput input(doc, chunk);
+    MapOutput out;
+    Fb2ToEpub converter;
+    ASSERT_TRUE(converter.convert(input, out)) << chunk;
+    EXPECT_EQ(out.order, expected) << chunk;
+    EXPECT_EQ(out.files["OEBPS/img0.jpg"], COVER_BYTES) << chunk;
+    EXPECT_EQ(out.files["OEBPS/img1.png"], "\x89PNG") << chunk;
+    EXPECT_TRUE(contains(out.files["OEBPS/cover.xhtml"], "<img src=\"img0.jpg\" alt=\"\"/>")) << chunk;
+    EXPECT_TRUE(contains(out.files["OEBPS/s1.xhtml"], "<img src=\"img1.png\" alt=\"\"/>")) << chunk;
+    const std::string& opf = out.files["OEBPS/content.opf"];
+    EXPECT_TRUE(contains(opf, "<item id=\"img0\" href=\"img0.jpg\" media-type=\"image/jpeg\"/>")) << chunk;
+    EXPECT_TRUE(contains(opf, "<item id=\"img1\" href=\"img1.png\" media-type=\"image/png\"/>")) << chunk;
+    EXPECT_FALSE(contains(opf, "img2")) << chunk;
+    // The library's cover is the same first binary.
+    StringInput coverInput(doc, chunk);
+    MapOutput cover;
+    EXPECT_STREQ(Fb2ToEpub::readCover(coverInput, cover), "jpg") << chunk;
+    EXPECT_EQ(cover.files["cover.jpg"], COVER_BYTES) << chunk;
+  }
 }
 
 TEST(Fb2ToEpub, InlineAndBlockImages) {
