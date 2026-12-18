@@ -4,6 +4,7 @@
 // then rows collect in RAM and go to /.crosspoint/perf.csv only while the reader
 // is idle or closing. Off costs one bool check per hook.
 
+#include <atomic>
 #include <cinttypes>
 #include <cstddef>
 #include <cstdint>
@@ -52,12 +53,11 @@ class Ring {
       head = (head + 1) % N;
     }
   }
-  bool pop(Row& out) {
-    if (count == 0) return false;
-    out = rows[head];
+  const Row* front() const { return count == 0 ? nullptr : &rows[head]; }
+  void dropFront() {
+    if (count == 0) return;
     head = (head + 1) % N;
     count--;
-    return true;
   }
   size_t size() const { return count; }
 
@@ -67,12 +67,58 @@ class Ring {
   size_t count = 0;
 };
 
+// Writes the header (into an empty file) and the queued rows, dropping each row once it is in.
+// A short write cuts the file back to its last complete line and leaves the rest queued: false.
+template <typename File, size_t N>
+bool appendRows(File& file, Ring<N>& ring) {
+  size_t complete = file.fileSize();
+  const auto put = [&](const char* text, const size_t n) {
+    if (file.write(text, n) == n) {
+      complete += n;
+      return true;
+    }
+    file.truncate(complete);
+    return false;
+  };
+  if (complete == 0 && !put(CSV_HEADER, sizeof(CSV_HEADER) - 1)) return false;
+  char line[160];
+  while (const Row* row = ring.front()) {
+    const size_t n = formatRow(line, sizeof(line), *row);
+    if (n != 0 && !put(line, n)) return false;
+    ring.dropFront();
+  }
+  return true;
+}
+
+// Press time of queued page turns. The loop task stamps and publishes, the render task takes.
+class TurnInput {
+ public:
+  // A press joins the turn queue. The stamp restarts whenever the queue was empty, so a
+  // cancelled or cleared queue never lends its time to a later turn.
+  void queued(const uint32_t nowMs, const bool queueWasEmpty) {
+    if (queueWasEmpty) queuedMs = nowMs;
+  }
+  // The queue was applied. Only a turn that moved the page publishes its press; an earlier
+  // press still waiting for its render keeps its place.
+  void applied(const bool turned) {
+    uint32_t none = 0;
+    if (turned && queuedMs != 0) published.compare_exchange_strong(none, queuedMs);
+    queuedMs = 0;
+  }
+  // Render start: the press this render answers, 0 when none.
+  uint32_t take() { return published.exchange(0); }
+
+ private:
+  uint32_t queuedMs = 0;
+  std::atomic<uint32_t> published{0};
+};
+
 // The reader flushes once this long has passed since the last page render.
 inline constexpr uint32_t FLUSH_IDLE_MS = 2000;
 
 extern bool enabled;
-extern Row current;              // the render in flight (render task)
-extern uint32_t pendingInputMs;  // oldest press not yet rendered, 0 = none
+extern Row current;  // the render in flight (render task)
+extern TurnInput turnInput;
 
 // Reads the flag file: at boot and when a book opens.
 void refresh();
@@ -85,9 +131,6 @@ void beginRender();
 void endRender(uint32_t saveStartMs);
 
 inline uint32_t now() { return enabled ? nowMs() : 0; }
-inline void noteInput() {
-  if (enabled && pendingInputMs == 0) pendingInputMs = nowMs();
-}
 inline void begin() {
   if (enabled) beginRender();
 }

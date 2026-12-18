@@ -16,6 +16,7 @@ constexpr size_t RING_ROWS = 32;
 // Allocated the first time tracing is on, then kept until reboot.
 std::unique_ptr<Ring<RING_ROWS>> ring;
 bool openPending = false;
+bool writeFailed = false;  // until the next page render: an idle reader must not retry every frame
 bool openAfterWake = false;
 bool wakePending = false;
 uint32_t openMs = 0;
@@ -23,7 +24,7 @@ uint32_t openMs = 0;
 
 bool enabled = false;
 Row current;
-uint32_t pendingInputMs = 0;
+TurnInput turnInput;
 
 void refresh() {
   enabled = Storage.exists(FLAG_PATH);
@@ -45,8 +46,7 @@ uint32_t nowMs() { return millis(); }
 
 void beginRender() {
   current = Row{};
-  current.inputMs = pendingInputMs;
-  pendingInputMs = 0;
+  current.inputMs = turnInput.take();
   current.startMs = millis();
 #ifndef SIMULATOR
   current.mhz = getCpuFrequencyMhz();
@@ -55,6 +55,7 @@ void beginRender() {
 
 // Only page renders reach here; one with no press behind it (an overlay closing) is not a turn.
 void endRender(const uint32_t saveStartMs) {
+  writeFailed = false;
   current.save = millis() - saveStartMs;
   if (current.glassMs == 0) current.glassMs = saveStartMs;
   if (openPending) {
@@ -72,7 +73,7 @@ void endRender(const uint32_t saveStartMs) {
 }
 
 void flush() {
-  if (!ring || ring->size() == 0) return;
+  if (!ring || ring->size() == 0 || writeFailed) return;
   HalFile file = Storage.open(CSV_PATH, O_WRONLY | O_CREAT | O_APPEND);
   if (file && file.fileSize() >= MAX_CSV_BYTES) {
     file.close();
@@ -80,15 +81,11 @@ void flush() {
     Storage.rename(CSV_PATH, OLD_CSV_PATH);
     file = Storage.open(CSV_PATH, O_WRONLY | O_CREAT | O_APPEND);
   }
-  if (!file) LOG_ERR("PERF", "Cannot open %s; rows dropped", CSV_PATH);
-  if (file && file.fileSize() == 0) file.write(CSV_HEADER, sizeof(CSV_HEADER) - 1);
-  char line[160];
-  Row row;
-  while (ring->pop(row)) {
-    const size_t n = formatRow(line, sizeof(line), row);
-    if (file) file.write(line, n);
+  const bool written = file && appendRows(file, *ring);
+  if (!(file && file.close() && written)) {
+    writeFailed = true;
+    LOG_ERR("PERF", "Cannot write %s; %u rows kept", CSV_PATH, static_cast<unsigned>(ring->size()));
   }
-  if (file) file.close();
 }
 
 }  // namespace perftrace

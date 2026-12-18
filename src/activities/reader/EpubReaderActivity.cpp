@@ -1115,7 +1115,7 @@ void EpubReaderActivity::loop() {
     return;
   }
 
-  perftrace::noteInput();
+  if (perftrace::enabled) perftrace::turnInput.queued(perftrace::nowMs(), !pendingTurns.pending());
   pendingTurns.push(!prevTriggered);
   pendingManualTurnTouch = touch.prev || touch.next;
   if (!turnGuardActive) applyQueuedTurns();
@@ -1136,6 +1136,8 @@ void EpubReaderActivity::applyQueuedTurns() {
   }
   if (turned && pendingManualTurnTouch) haptic_feedback::touchAction();
   pendingManualTurnTouch = false;
+  // The end-of-book screen is not a page render, so it answers no press.
+  if (perftrace::enabled) perftrace::turnInput.applied(turned && !isAtEndOfBook());
   if (steps > 0) requestUpdate();
 }
 

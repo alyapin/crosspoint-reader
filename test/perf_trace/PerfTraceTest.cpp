@@ -1,6 +1,7 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <cstring>
 #include <string>
 
 #include "util/PerfTrace.h"
@@ -8,6 +9,7 @@
 using perftrace::Kind;
 using perftrace::Ring;
 using perftrace::Row;
+using perftrace::TurnInput;
 
 namespace {
 Row rowAt(const uint32_t inputMs) {
@@ -24,42 +26,60 @@ std::string format(const Row& r) {
 
 // Commas in a line: one fewer than its fields.
 int commas(const std::string& s) { return static_cast<int>(std::count(s.begin(), s.end(), ',')); }
+
+// Takes the front row's inputMs off the ring; 0 when empty.
+uint32_t popInput(Ring<4>& ring) {
+  const Row* row = ring.front();
+  if (!row) return 0;
+  const uint32_t t = row->inputMs;
+  ring.dropFront();
+  return t;
+}
+
+// The CSV on the card; writes past `room` bytes come up short, as on a full or pulled card.
+struct FakeFile {
+  std::string data;
+  size_t room = SIZE_MAX;
+  size_t fileSize() const { return data.size(); }
+  size_t write(const void* buf, const size_t n) {
+    const size_t k = std::min(n, room);
+    data.append(static_cast<const char*>(buf), k);
+    room -= k;
+    return k;
+  }
+  bool truncate(const uint64_t length) {
+    data.resize(length);
+    return true;
+  }
+};
+
+size_t lines(const std::string& s) { return static_cast<size_t>(std::count(s.begin(), s.end(), '\n')); }
 }  // namespace
 
 TEST(PerfTraceRing, KeepsOrder) {
   Ring<4> ring;
-  Row out;
-  EXPECT_FALSE(ring.pop(out));
+  EXPECT_EQ(ring.front(), nullptr);
   for (uint32_t t = 1; t <= 3; t++) ring.push(rowAt(t));
   EXPECT_EQ(ring.size(), 3u);
-  for (uint32_t t = 1; t <= 3; t++) {
-    ASSERT_TRUE(ring.pop(out));
-    EXPECT_EQ(out.inputMs, t);
-  }
-  EXPECT_FALSE(ring.pop(out));
+  for (uint32_t t = 1; t <= 3; t++) EXPECT_EQ(popInput(ring), t);
+  EXPECT_EQ(ring.front(), nullptr);
   EXPECT_EQ(ring.size(), 0u);
 }
 
 // A reader that turns faster than it idles keeps the newest rows.
 TEST(PerfTraceRing, FullDropsOldest) {
-  Ring<3> ring;
-  for (uint32_t t = 1; t <= 5; t++) ring.push(rowAt(t));
-  EXPECT_EQ(ring.size(), 3u);
-  Row out;
-  for (uint32_t t = 3; t <= 5; t++) {
-    ASSERT_TRUE(ring.pop(out));
-    EXPECT_EQ(out.inputMs, t);
-  }
-  EXPECT_FALSE(ring.pop(out));
+  Ring<4> ring;
+  for (uint32_t t = 1; t <= 6; t++) ring.push(rowAt(t));
+  EXPECT_EQ(ring.size(), 4u);
+  for (uint32_t t = 3; t <= 6; t++) EXPECT_EQ(popInput(ring), t);
+  EXPECT_EQ(ring.front(), nullptr);
 }
 
 TEST(PerfTraceRing, WrapsAfterDraining) {
-  Ring<2> ring;
-  Row out;
-  for (uint32_t t = 1; t <= 7; t++) {
+  Ring<4> ring;
+  for (uint32_t t = 1; t <= 9; t++) {
     ring.push(rowAt(t));
-    ASSERT_TRUE(ring.pop(out));
-    EXPECT_EQ(out.inputMs, t);
+    EXPECT_EQ(popInput(ring), t);
   }
   EXPECT_EQ(ring.size(), 0u);
 }
@@ -122,4 +142,96 @@ TEST(PerfTraceCsv, GlassNeverNegative) {
 TEST(PerfTraceCsv, TooSmallBufferWritesNothing) {
   char buf[8];
   EXPECT_EQ(perftrace::formatRow(buf, sizeof(buf), Row{}), 0u);
+}
+
+TEST(PerfTraceAppend, HeaderOnlyIntoAnEmptyFile) {
+  Ring<4> ring;
+  ring.push(rowAt(1));
+  FakeFile file;
+  ASSERT_TRUE(perftrace::appendRows(file, ring));
+  ring.push(rowAt(2));
+  ASSERT_TRUE(perftrace::appendRows(file, ring));
+  EXPECT_EQ(file.data.rfind(perftrace::CSV_HEADER, 0), 0u);
+  EXPECT_EQ(file.data.find(perftrace::CSV_HEADER, 1), std::string::npos);
+  EXPECT_EQ(lines(file.data), 3u);
+  EXPECT_EQ(ring.size(), 0u);
+}
+
+// A write that stops mid-line leaves the file at its last newline and the unwritten rows queued;
+// the next flush appends them whole.
+TEST(PerfTraceAppend, ShortWriteEndsAtANewline) {
+  Ring<4> ring;
+  for (uint32_t t = 1; t <= 3; t++) ring.push(rowAt(t));
+  FakeFile file;
+  file.room = std::strlen(perftrace::CSV_HEADER) + format(rowAt(1)).size() + 5;
+  EXPECT_FALSE(perftrace::appendRows(file, ring));
+  EXPECT_EQ(file.data.back(), '\n');
+  EXPECT_EQ(lines(file.data), 2u);
+  EXPECT_EQ(ring.size(), 2u);
+  EXPECT_EQ(ring.front()->inputMs, 2u);
+
+  file.room = SIZE_MAX;
+  ASSERT_TRUE(perftrace::appendRows(file, ring));
+  EXPECT_EQ(file.data, std::string(perftrace::CSV_HEADER) + format(rowAt(1)) + format(rowAt(2)) + format(rowAt(3)));
+}
+
+TEST(PerfTraceAppend, ShortHeaderLeavesTheFileEmpty) {
+  Ring<4> ring;
+  ring.push(rowAt(1));
+  FakeFile file;
+  file.room = 10;
+  EXPECT_FALSE(perftrace::appendRows(file, ring));
+  EXPECT_TRUE(file.data.empty());
+  EXPECT_EQ(ring.size(), 1u);
+}
+
+TEST(PerfTraceInput, TurnPublishesItsPress) {
+  TurnInput input;
+  input.queued(100, true);
+  input.applied(true);
+  EXPECT_EQ(input.take(), 100u);
+  EXPECT_EQ(input.take(), 0u);
+}
+
+// Previous on the first page: the turn fails and the redraw answers no press.
+TEST(PerfTraceInput, FailedTurnPublishesNothing) {
+  TurnInput input;
+  input.queued(100, true);
+  input.applied(false);
+  EXPECT_EQ(input.take(), 0u);
+  input.applied(true);
+  EXPECT_EQ(input.take(), 0u);
+}
+
+// Presses during a refresh queue up and belong to the page rendered after it.
+TEST(PerfTraceInput, PressDuringRefreshGoesToTheNextPage) {
+  TurnInput input;
+  input.queued(100, true);
+  input.applied(true);
+  EXPECT_EQ(input.take(), 100u);  // render of the first page starts
+  input.queued(150, true);        // pressed while it refreshes
+  input.queued(170, false);
+  input.applied(true);
+  EXPECT_EQ(input.take(), 150u);
+}
+
+// Turns applied before their render starts share it; the oldest press counts.
+TEST(PerfTraceInput, CoalescedTurnsKeepTheOldestPress) {
+  TurnInput input;
+  input.queued(100, true);
+  input.applied(true);
+  input.queued(120, true);
+  input.applied(true);
+  EXPECT_EQ(input.take(), 100u);
+  EXPECT_EQ(input.take(), 0u);
+}
+
+// Opposite presses cancel; the next press starts a fresh stamp.
+TEST(PerfTraceInput, CancelledQueueLendsNoTime) {
+  TurnInput input;
+  input.queued(100, true);
+  input.queued(110, false);  // the queue is empty again
+  input.queued(500, true);
+  input.applied(true);
+  EXPECT_EQ(input.take(), 500u);
 }
