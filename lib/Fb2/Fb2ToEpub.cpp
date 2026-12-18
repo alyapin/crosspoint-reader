@@ -838,12 +838,14 @@ struct Fb2ToEpub::Pass {
     if (!id || !*id) return;
     if (measuring()) {
       if (self.binaries.size() >= MAX_BINARIES || !idFits(id)) return;
-      const Binary binary{static_cast<uint16_t>(self.binaries.size()), imageExtension(attribute(atts, "content-type"))};
+      const Binary binary{static_cast<uint16_t>(self.binaries.size()), false,
+                          imageExtension(attribute(atts, "content-type"))};
       self.binaries.emplace(id, binary);
       return;
     }
     const auto it = self.binaries.find(id);
-    if (it == self.binaries.end() || !it->second.extension) return;
+    if (it == self.binaries.end() || !it->second.extension || it->second.written) return;
+    it->second.written = true;
     char name[40];
     snprintf(name, sizeof(name), "OEBPS/img%u.%s", static_cast<unsigned>(it->second.index), it->second.extension);
     if (!out->beginFile(name)) {
