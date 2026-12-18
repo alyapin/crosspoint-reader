@@ -375,6 +375,17 @@ TEST_F(ZipFileTest, RejectsArchivesWithoutAnEndOfCentralDirectoryRecord) {
   EXPECT_FALSE(tiny.getInflatedFileSize("anything", &size));
 }
 
+TEST_F(ZipFileTest, RejectsAnEntryTooLargeForItsTrailingNullByte) {
+  ZipBuilder builder;
+  builder.addDeflated("huge.xhtml", DEFLATED_BYTES, UINT32_MAX);
+  install(builder);
+  const size_t dataOffset = 30 + std::strlen("huge.xhtml");
+  size_t size = 0;
+  ZipFile zip(path);
+  EXPECT_EQ(zip.readFileToMemory("huge.xhtml", &size, true), nullptr);
+  EXPECT_EQ(std::count(HalFile::readOffsets.begin(), HalFile::readOffsets.end(), dataOffset), 0);
+}
+
 TEST_F(ZipFileTest, IndexReadsTheSameBytesAsTheScanForEveryEntryOfTheTestEpubs) {
   int books = 0;
   for (const auto& file : std::filesystem::directory_iterator(TEST_EPUB_DIR)) {
