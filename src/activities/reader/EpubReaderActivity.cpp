@@ -1895,7 +1895,11 @@ void EpubReaderActivity::renderBook() {
   const ReaderRenderSpec renderSpec = SETTINGS.readerRenderSpec(viewportWidth, viewportHeight);
   // A build before the page shows stops at that page and the next one; the background builds the
   // rest. Long builds go a chunk at a time, so the indexing popup is still checked between steps.
-  const auto pagesToBuild = [this](const int page) {
+  // Only with the book footer: its map estimates a chapter until a few pages can. Without it, the
+  // status bar's estimate needs a chunk of pages.
+  const bool buildToPage = SETTINGS.statusBarSpec().showsBookFooter();
+  const auto pagesToBuild = [this, buildToPage](const int page) {
+    if (!buildToPage) return BUILD_PAGES_PER_CHUNK;
     return std::clamp(page + 2 - static_cast<int>(section->pageCount), 1, BUILD_PAGES_PER_CHUNK);
   };
 
@@ -2007,7 +2011,7 @@ void EpubReaderActivity::renderBook() {
           // Until it has pages enough to extrapolate from, a new chapter counts as the footer counts it before
           // its layout. A chapter that count keeps within one chunk is laid out a chunk at once, as before.
           bool shortChapter = false;
-          if (!section->isPartial()) {
+          if (buildToPage && !section->isPartial()) {
             const uint16_t estimate = bookFooter.chapterEstimate(sectionLayoutKey, currentSpineIndex);
             section->setEarlyEstimate(estimate);
             shortChapter = estimate <= BUILD_PAGES_PER_CHUNK;
