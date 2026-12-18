@@ -13,5 +13,6 @@ target_include_directories(ZipFileTest PRIVATE
   ${REPO_ROOT}/lib/hal
   ${REPO_ROOT}/lib/miniz/src
 )
+target_compile_definitions(ZipFileTest PRIVATE TEST_EPUB_DIR="${REPO_ROOT}/test/epubs")
 target_link_libraries(ZipFileTest PRIVATE crosspoint_test_common GTest::gtest_main)
 gtest_discover_tests(ZipFileTest)

@@ -2,9 +2,42 @@
 #include <HalStorage.h>
 
 #include <deque>
+#include <memory>
 #include <string>
 #include <string_view>
 #include <unordered_map>
+
+// Central-directory entries of one archive sorted by name hash, read once so lookups
+// skip the directory scan. Read-only after build. Extraction trusts an entry only while
+// the archive size and its local header (name, method, sizes) match; otherwise ZipFile scans.
+class ZipIndex {
+ public:
+  // 24 B per entry: 12 KB at most, kept while a book is open.
+  static constexpr uint16_t MAX_ENTRIES = 512;
+
+  uint16_t size() const { return count; }
+  bool contains(const char* name) const { return find(name) != nullptr; }
+
+ private:
+  friend class ZipFile;
+  struct Entry {
+    uint64_t hash;
+    uint32_t localHeaderOffset;
+    uint32_t compressedSize;
+    uint32_t uncompressedSize;
+    uint16_t nameLen;
+    uint16_t method;
+  };
+
+  std::unique_ptr<Entry[]> entries;
+  uint16_t count = 0;
+  size_t archiveSize = 0;
+
+  static bool before(const Entry& entry, const uint64_t hash, const uint16_t nameLen) {
+    return entry.hash < hash || (entry.hash == hash && entry.nameLen < nameLen);
+  }
+  const Entry* find(const char* name) const;
+};
 
 class ZipFile {
  public:
@@ -40,6 +73,7 @@ class ZipFile {
 
  private:
   const std::string& filePath;
+  const ZipIndex* index;
   HalFile file;
   ZipDetails zipDetails = {0, 0, false};
   std::unordered_map<std::string, FileStatSlim> fileStatSlimCache;
@@ -53,12 +87,14 @@ class ZipFile {
   FileStatSlim lastLookup = {};
   bool lastLookupValid = false;
 
-  bool loadFileStatSlim(const char* filename, FileStatSlim* fileStat);
-  long getDataOffset(const FileStatSlim& fileStat);
+  bool loadFileStatSlim(const char* filename, FileStatSlim* fileStat, bool* fromIndex = nullptr);
+  long getDataOffset(const FileStatSlim& fileStat, const char* expectedName = nullptr);
+  long findData(const char* filename, FileStatSlim* fileStat);
   bool loadZipDetails();
 
  public:
-  explicit ZipFile(const std::string& filePath) : filePath(filePath) {}
+  // `index`, when given, must describe this archive and outlive the ZipFile.
+  explicit ZipFile(const std::string& filePath, const ZipIndex* index = nullptr) : filePath(filePath), index(index) {}
   ~ZipFile() = default;
   // Zip file can be opened and closed by hand in order to allow for quick calculation of inflated file size
   // It is NOT recommended to pre-open it for any kind of inflation due to memory constraints
@@ -66,6 +102,9 @@ class ZipFile {
   bool open();
   bool close();
   bool loadAllFileStatSlims();
+  // Fills `out` from the central directory in a few buffered reads. False (out empty) above
+  // ZipIndex::MAX_ENTRIES entries, with more entries than the end record claims, or out of memory.
+  bool buildIndex(ZipIndex& out);
   bool getInflatedFileSize(const char* filename, size_t* size);
   // Batch lookup: scan ZIP central dir once and fill sizes for matching targets.
   // targets must be sorted by (hash, len). sizes[target.index] receives uncompressedSize.

@@ -5,6 +5,9 @@
 #include <algorithm>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
 #include <string>
 #include <vector>
 
@@ -165,6 +168,29 @@ class ZipFileTest : public ::testing::Test {
     EXPECT_EQ(data[size], '\0');
     free(data);
     return text;
+  }
+
+  // Bytes and size of `name` read with `index` (nullptr: the directory scan); "<missing>" when absent.
+  std::string readVia(const ZipIndex* index, const std::string& name) const {
+    size_t size = 0;
+    if (!ZipFile(path, index).getInflatedFileSize(name.c_str(), &size)) return "<missing>";
+    size_t memorySize = 0;
+    uint8_t* data = ZipFile(path, index).readFileToMemory(name.c_str(), &memorySize, true);
+    if (!data) return "<unreadable>";
+    std::string bytes(reinterpret_cast<const char*>(data), memorySize);
+    free(data);
+    VectorSink streamed;
+    EXPECT_TRUE(ZipFile(path, index).readFileToStream(name.c_str(), streamed, 64)) << name;
+    EXPECT_EQ(streamed.text(), bytes) << name;
+    EXPECT_EQ(memorySize, size) << name;
+    return std::to_string(size) + ":" + bytes;
+  }
+
+  std::vector<std::string> entryNames() const {
+    std::vector<std::string> names;
+    ZipFile(path).enumerateFileEntries(
+        [&names](std::string_view name, uint32_t, uint32_t) { names.emplace_back(name); });
+    return names;
   }
 
   bool touchedCentralDirectory() const {
@@ -330,6 +356,143 @@ TEST_F(ZipFileTest, RejectsArchivesWithoutAnEndOfCentralDirectoryRecord) {
   Storage.setFile(path, std::vector<uint8_t>(8, 'P'));
   ZipFile tiny(path);
   EXPECT_FALSE(tiny.getInflatedFileSize("anything", &size));
+}
+
+TEST_F(ZipFileTest, IndexReadsTheSameBytesAsTheScanForEveryEntryOfTheTestEpubs) {
+  int books = 0;
+  for (const auto& file : std::filesystem::directory_iterator(TEST_EPUB_DIR)) {
+    if (file.path().extension() != ".epub") continue;
+    books++;
+    std::ifstream in(file.path(), std::ios::binary);
+    Storage.setFile(path, std::vector<uint8_t>(std::istreambuf_iterator<char>(in), {}));
+
+    ZipIndex index;
+    ASSERT_TRUE(ZipFile(path).buildIndex(index)) << file.path();
+    const std::vector<std::string> names = entryNames();
+    EXPECT_EQ(index.size(), names.size()) << file.path();
+    for (const auto& name : names) {
+      SCOPED_TRACE(file.path().filename().string() + ": " + name);
+      const std::string scanned = readVia(nullptr, name);
+      EXPECT_EQ(scanned.rfind("<", 0), std::string::npos);
+      EXPECT_EQ(readVia(&index, name), scanned);
+    }
+    EXPECT_EQ(readVia(&index, "META-INF/encryption.xml"), "<missing>");
+    EXPECT_FALSE(index.contains("META-INF/encryption.xml"));
+  }
+  EXPECT_GE(books, 10);
+}
+
+TEST_F(ZipFileTest, IndexMatchesTheScanAcrossReadWindowBoundaries) {
+  ZipBuilder builder;
+  std::vector<std::string> names;
+  for (int i = 0; i < 300; i++) {
+    names.push_back("OEBPS/" + std::string(i % 40, 'd') + "/item" + std::to_string(i) + ".xhtml");
+    builder.addStored(names.back(), "content " + std::to_string(i), std::string(i % 7 * 5, 'x'),
+                      i % 11 == 0 ? "note" : "");
+  }
+  // An extra field longer than the read window, then a name the scan never matches.
+  names.push_back("big-extra");
+  builder.addStored(names.back(), "after the big extra", std::string(3000, 'e'));
+  const std::string longName(300, 'n');
+  builder.addStored(longName, "long");
+  names.push_back("OEBPS/chapter.xhtml");
+  builder.addDeflated(names.back(), DEFLATED_BYTES, static_cast<uint32_t>(DEFLATED_TEXT.size()));
+  install(builder);
+
+  ZipIndex index;
+  ASSERT_TRUE(ZipFile(path).buildIndex(index));
+  EXPECT_EQ(index.size(), names.size());
+  for (const auto& name : names) {
+    SCOPED_TRACE(name);
+    const std::string scanned = readVia(nullptr, name);
+    HalFile::readOffsets.clear();
+    const int opens = Storage.openCount;
+    EXPECT_EQ(readVia(&index, name), scanned);
+    EXPECT_FALSE(touchedCentralDirectory());
+    // size query without an open, then one open each to read into memory and to stream
+    EXPECT_EQ(Storage.openCount - opens, 2);
+  }
+  EXPECT_EQ(readVia(&index, longName), "<missing>");
+  EXPECT_EQ(readVia(nullptr, longName), "<missing>");
+  EXPECT_EQ(readVia(&index, "OEBPS/item1.xhtml"), "<missing>");
+}
+
+TEST_F(ZipFileTest, IndexedReadsScanAgainWhenTheArchiveChanged) {
+  ZipBuilder before;
+  before.addStored("a.txt", "aaaa").addStored("b.txt", "bbbb");
+  install(before);
+  ZipIndex index;
+  ASSERT_TRUE(ZipFile(path).buildIndex(index));
+  EXPECT_EQ(readVia(&index, "a.txt"), "4:aaaa");
+
+  // Same archive size, entries swapped: the remembered offsets now hold the other name.
+  ZipBuilder swapped;
+  swapped.addStored("b.txt", "BBBB").addStored("a.txt", "AAAA");
+  install(swapped);
+  size_t size = 0;
+  uint8_t* data = ZipFile(path, &index).readFileToMemory("a.txt", &size);
+  ASSERT_NE(data, nullptr);
+  EXPECT_EQ(std::string(reinterpret_cast<char*>(data), size), "AAAA");
+  free(data);
+  VectorSink b;
+  ASSERT_TRUE(ZipFile(path, &index).readFileToStream("b.txt", b, 8));
+  EXPECT_EQ(b.text(), "BBBB");
+
+  // Same size and offsets, other entry sizes: the local header sizes disagree.
+  ZipBuilder resized;
+  resized.addStored("a.txt", "aa").addStored("b.txt", "bbbbbb");
+  install(resized);
+  data = ZipFile(path, &index).readFileToMemory("a.txt", &size);
+  ASSERT_NE(data, nullptr);
+  EXPECT_EQ(std::string(reinterpret_cast<char*>(data), size), "aa");
+  free(data);
+
+  // Another archive size is caught before the local header is read.
+  ZipBuilder grown;
+  grown.addStored("a.txt", "a longer a").addStored("b.txt", "b");
+  install(grown);
+  VectorSink a;
+  ASSERT_TRUE(ZipFile(path, &index).readFileToStream("a.txt", a, 8));
+  EXPECT_EQ(a.text(), "a longer a");
+}
+
+TEST_F(ZipFileTest, IndexResolvesDuplicateNamesToTheFirstEntryLikeTheScan) {
+  // Enough entries that an unstable sort would reorder the duplicates.
+  ZipBuilder builder;
+  for (int i = 0; i < 60; i++) builder.addStored("img" + std::to_string(i % 20) + ".jpg", "copy " + std::to_string(i));
+  install(builder);
+  ZipIndex index;
+  ASSERT_TRUE(ZipFile(path).buildIndex(index));
+  for (int i = 0; i < 20; i++) {
+    const std::string name = "img" + std::to_string(i) + ".jpg";
+    const std::string first = "copy " + std::to_string(i);
+    const std::string expected = std::to_string(first.size()) + ":" + first;
+    SCOPED_TRACE(name);
+    EXPECT_EQ(readVia(nullptr, name), expected);
+    HalFile::readOffsets.clear();
+    EXPECT_EQ(readVia(&index, name), expected);
+    EXPECT_FALSE(touchedCentralDirectory());
+  }
+}
+
+TEST_F(ZipFileTest, IndexRefusesDirectoriesItCannotHold) {
+  ZipIndex index;
+  ZipBuilder tooMany;
+  for (int i = 0; i <= ZipIndex::MAX_ENTRIES; i++) tooMany.addStored("f" + std::to_string(i), "x");
+  install(tooMany);
+  EXPECT_FALSE(ZipFile(path).buildIndex(index));
+  EXPECT_EQ(index.size(), 0);
+
+  // The end record claims fewer entries than the directory holds.
+  ZipBuilder two;
+  two.addStored("a", "1").addStored("b", "2");
+  std::vector<uint8_t> bytes = two.build();
+  bytes[bytes.size() - 22 + 10] = 1;
+  Storage.setFile(path, bytes);
+  EXPECT_FALSE(ZipFile(path).buildIndex(index));
+
+  Storage.setFile(path, std::vector<uint8_t>(64, 0));
+  EXPECT_FALSE(ZipFile(path).buildIndex(index));
 }
 
 }  // namespace

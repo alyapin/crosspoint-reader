@@ -13,6 +13,7 @@
 #include "Epub/css/CssParser.h"
 
 class ZipFile;
+class ZipIndex;
 
 class Epub {
  public:
@@ -33,6 +34,8 @@ class Epub {
   // The ZIP the book is read from: the file itself, or for FB2 the EPUB
   // transcoded into the cache. Identity (cache key, path) stays `filepath`.
   std::string archivePath;
+  // Directory of archivePath read at load(); null when it was not built.
+  std::unique_ptr<ZipIndex> zipIndex;
   // the base path for items in the EPUB file
   std::string contentBasePath;
   // Uniq cache key based on filepath
@@ -62,7 +65,7 @@ class Epub {
 
  public:
   explicit Epub(std::string filepath, const std::string& cacheDir);
-  ~Epub() = default;
+  ~Epub();
   std::string& getBasePath() { return contentBasePath; }
   // Only the reader passes mayConvertFb2: an FB2 is converted (or converted again
   // after a converter change) nowhere else.
