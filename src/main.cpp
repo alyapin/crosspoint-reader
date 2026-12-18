@@ -1262,9 +1262,17 @@ void loop() {
       // InputManager commits a press only when two consecutive polls agree, so a
       // press shorter than one 50 ms sleep could land in a single sample and be lost.
       const unsigned long idleStart = millis();
+#if CROSSPOINT_LIGHT_SLEEP
+      // A touch shows first as a change on the GT911 INT line, whichever level it rests at.
+      const int8_t touchIrq = gpio.hasTouch() ? BoardConfig::ACTIVE.touch.irq : -1;
+      const int touchLevel = touchIrq >= 0 ? digitalRead(touchIrq) : 0;
+#endif
       while (millis() - idleStart < 50) {
         delay(10);
         if (gpio.rawInputActive()) break;
+#if CROSSPOINT_LIGHT_SLEEP
+        if (touchIrq >= 0 && digitalRead(touchIrq) != touchLevel) break;
+#endif
       }
     } else {
       // Short delay to prevent tight loop while still being responsive
