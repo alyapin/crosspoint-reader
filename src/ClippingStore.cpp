@@ -154,12 +154,15 @@ bool ClippingStore::loadForBook(const std::string& filePath, const std::string& 
 
   storeFilePath = storeFilePathForBook(filePath, bookType);
   const std::string backup = storeFilePath + ".bak";
-  if (!Storage.exists(storeFilePath.c_str()) && Storage.exists(backup.c_str()) &&
-      !Storage.rename(backup.c_str(), storeFilePath.c_str())) {
-    LOG_ERR("CLIP", "Failed to recover clipping backup");
-    return false;
+  bool stored = Storage.exists(storeFilePath.c_str());
+  if (!stored && Storage.exists(backup.c_str())) {
+    if (!Storage.rename(backup.c_str(), storeFilePath.c_str())) {
+      LOG_ERR("CLIP", "Failed to recover clipping backup");
+      return false;
+    }
+    stored = true;
   }
-  if (!Storage.exists(storeFilePath.c_str())) {
+  if (!stored) {
     loaded = true;
     return true;
   }
