@@ -15,6 +15,7 @@
 #include "BookFooter.h"
 #include "BookmarkEntry.h"
 #include "ChapterPosition.h"
+#include "ChapterTitleCache.h"
 #include "ClipSelectionActivity.h"
 #include "DeferredProgress.h"
 #include "EpubReaderMenuActivity.h"
@@ -231,6 +232,9 @@ class EpubReaderActivity final : public ReaderActivity {
   void handleOverlayInput();
   void renderOverlay();
   std::string currentChapterTitle() const;
+  // The open chapter's contents title, or nullptr when it has none.
+  const std::string* tocTitle() const;
+  mutable ChapterTitleCache chapterTitleCache;
   // Text panel rows (font, size, line spacing, alignment, focus reading).
   std::string textRowName(int row) const;
   std::string textRowValue(int row) const;

@@ -118,6 +118,7 @@ add_subdirectory(ble_chapter_build_gate)
 add_subdirectory(ble_remote_turn_gate)
 add_subdirectory(page_turn_queue)
 add_subdirectory(deferred_progress)
+add_subdirectory(chapter_title_cache)
 add_subdirectory(quiet_wait)
 
 add_subdirectory(${REPO_ROOT}/lib/BlePageTurner/test BlePageTurnerTests)

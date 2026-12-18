@@ -2690,11 +2690,7 @@ void EpubReaderActivity::renderStatusBar() const {
   } else if (sb.titleMode == CrossPointSettings::STATUS_BAR_TITLE::CHAPTER_TITLE) {
     title = tr(STR_UNNAMED);
     if (epub) {
-      const int tocIndex = epub->getTocIndexForSpineIndex(currentSpineIndex);
-      if (tocIndex != -1) {
-        const auto tocItem = epub->getTocItem(tocIndex);
-        title = tocItem.title;
-      }
+      if (const std::string* tocItemTitle = tocTitle()) title = *tocItemTitle;
     }
   } else if (sb.titleMode == CrossPointSettings::STATUS_BAR_TITLE::BOOK_TITLE) {
     title = epub ? epub->getTitle() : "";
@@ -2733,11 +2729,16 @@ bool EpubReaderActivity::usesToolbarMenu() const {
 
 std::string EpubReaderActivity::currentChapterTitle() const {
   if (!epub) return "";
-  const int tocIndex = epub->getTocIndexForSpineIndex(currentSpineIndex);
-  if (tocIndex != -1) {
-    return epub->getTocItem(tocIndex).title;
-  }
+  if (const std::string* title = tocTitle()) return *title;
   return tr(STR_UNNAMED);
+}
+
+const std::string* EpubReaderActivity::tocTitle() const {
+  return chapterTitleCache.get(currentSpineIndex, [this](const int spine) -> std::optional<std::string> {
+    const int tocIndex = epub->getTocIndexForSpineIndex(spine);
+    if (tocIndex == -1) return std::nullopt;
+    return epub->getTocItem(tocIndex).title;
+  });
 }
 
 std::string EpubReaderActivity::textRowName(int row) const {
