@@ -11,6 +11,7 @@
 #include <HalDisplay.h>
 #include <HalFrontlight.h>
 #include <HalGPIO.h>
+#include <HalMemory.h>
 #include <HalPowerManager.h>
 #include <HalStorage.h>
 #include <I18n.h>
@@ -2381,9 +2382,12 @@ void EpubReaderActivity::renderContents(std::unique_ptr<Page> page, const int or
 
     constexpr size_t PLANE_BUF_HEADROOM = 60000;
     constexpr size_t PLANE_BUF_MAX_ALLOC_RESERVE = 16 * 1024;
+    // With PSRAM, malloc serves blocks this large from PSRAM, so internal RAM says nothing about the fit.
     const auto planeBufFits = [planeBytes] {
-      return ESP.getFreeHeap() >= planeBytes + PLANE_BUF_HEADROOM &&
-             ESP.getMaxAllocHeap() >= planeBytes + PLANE_BUF_MAX_ALLOC_RESERVE;
+      const auto psram = HalMemory::getPsramHeap();
+      const auto heap = psram.totalBytes > 0 ? psram : HalMemory::getInternalHeap();
+      return heap.freeBytes >= planeBytes + PLANE_BUF_HEADROOM &&
+             heap.largestBlockBytes >= planeBytes + PLANE_BUF_MAX_ALLOC_RESERVE;
     };
     auto lsbPlaneBuf = (overlapRefresh && planeBufFits()) ? makeUniqueNoThrow<uint8_t[]>(planeBytes) : nullptr;
     auto msbPlaneBuf = (lsbPlaneBuf && planeBufFits()) ? makeUniqueNoThrow<uint8_t[]>(planeBytes) : nullptr;
