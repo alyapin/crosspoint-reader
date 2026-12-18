@@ -34,8 +34,8 @@ class Epub {
   // The ZIP the book is read from: the file itself, or for FB2 the EPUB
   // transcoded into the cache. Identity (cache key, path) stays `filepath`.
   std::string archivePath;
-  // Directory of archivePath read at load(); null when not built or once it stopped matching the archive.
-  mutable std::unique_ptr<ZipIndex> zipIndex;
+  // Directory of archivePath read at load(); null when it was not built.
+  std::unique_ptr<ZipIndex> zipIndex;
   // the base path for items in the EPUB file
   std::string contentBasePath;
   // Uniq cache key based on filepath

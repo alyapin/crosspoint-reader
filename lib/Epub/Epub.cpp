@@ -1284,9 +1284,7 @@ uint8_t* Epub::readItemContentsToBytes(const std::string& itemHref, size_t* size
     return content;
   }
 
-  ZipFile zip(archivePath, zipIndex.get());
-  const auto content = zip.readFileToMemory(path.c_str(), size, trailingNullByte);
-  if (!zip.usesIndex()) zipIndex.reset();
+  const auto content = ZipFile(archivePath, zipIndex.get()).readFileToMemory(path.c_str(), size, trailingNullByte);
   if (!content) {
     LOG_DBG("EBP", "Failed to read item %s", path.c_str());
     return nullptr;
@@ -1319,10 +1317,7 @@ bool Epub::readItemContentsToStream(const std::string& itemHref, Print& out, con
     return true;
   }
 
-  ZipFile zip(archivePath, zipIndex.get());
-  const bool ok = zip.readFileToStream(path.c_str(), out, chunkSize, allowEarlyStop);
-  if (!zip.usesIndex()) zipIndex.reset();
-  return ok;
+  return ZipFile(archivePath, zipIndex.get()).readFileToStream(path.c_str(), out, chunkSize, allowEarlyStop);
 }
 
 bool Epub::extractItemToFile(const std::string& itemHref, const std::string& destPath) const {

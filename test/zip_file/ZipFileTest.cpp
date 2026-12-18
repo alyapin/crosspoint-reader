@@ -454,36 +454,37 @@ TEST_F(ZipFileTest, IndexMatchesTheScanAcrossReadWindowBoundaries) {
 TEST_F(ZipFileTest, IndexedReadsScanAgainWhenTheArchiveChanged) {
   ZipBuilder before;
   before.addStored("a.txt", "aaaa").addStored("b.txt", "bbbb");
-  install(before);
   ZipIndex index;
-  ASSERT_TRUE(ZipFile(path).buildIndex(index));
-  EXPECT_EQ(readVia(&index, "a.txt"), "4:aaaa");
-  size_t size = 0;
-  ZipFile matching(path, &index);
-  uint8_t* data = matching.readFileToMemory("b.txt", &size);
-  ASSERT_NE(data, nullptr);
-  free(data);
-  EXPECT_TRUE(matching.usesIndex());
+  // Each change below meets a fresh index of `before`, which reads without the directory.
+  const auto indexBefore = [&] {
+    install(before);
+    ASSERT_TRUE(ZipFile(path).buildIndex(index));
+    HalFile::readOffsets.clear();
+    EXPECT_EQ(readVia(&index, "a.txt"), "4:aaaa");
+    EXPECT_FALSE(touchedCentralDirectory());
+  };
 
   // Same archive size, entries swapped: the remembered offsets now hold the other name.
   ZipBuilder swapped;
   swapped.addStored("b.txt", "BBBB").addStored("a.txt", "AAAA");
+  indexBefore();
   install(swapped);
-  ZipFile stale(path, &index);
-  data = stale.readFileToMemory("a.txt", &size);
-  ASSERT_NE(data, nullptr);
-  EXPECT_EQ(std::string(reinterpret_cast<char*>(data), size), "AAAA");
-  free(data);
-  EXPECT_FALSE(stale.usesIndex());
   VectorSink b;
   ASSERT_TRUE(ZipFile(path, &index).readFileToStream("b.txt", b, 8));
   EXPECT_EQ(b.text(), "BBBB");
+  // From the first mismatch on the index is stale: reads scan even where it would match again.
+  install(before);
+  HalFile::readOffsets.clear();
+  EXPECT_EQ(readVia(&index, "a.txt"), "4:aaaa");
+  EXPECT_TRUE(touchedCentralDirectory());
 
   // Same size and offsets, other entry sizes: the local header sizes disagree.
   ZipBuilder resized;
   resized.addStored("a.txt", "aa").addStored("b.txt", "bbbbbb");
+  indexBefore();
   install(resized);
-  data = ZipFile(path, &index).readFileToMemory("a.txt", &size);
+  size_t size = 0;
+  uint8_t* data = ZipFile(path, &index).readFileToMemory("a.txt", &size);
   ASSERT_NE(data, nullptr);
   EXPECT_EQ(std::string(reinterpret_cast<char*>(data), size), "aa");
   free(data);
@@ -491,6 +492,7 @@ TEST_F(ZipFileTest, IndexedReadsScanAgainWhenTheArchiveChanged) {
   // Another archive size is caught before the local header is read.
   ZipBuilder grown;
   grown.addStored("a.txt", "a longer a").addStored("b.txt", "b");
+  indexBefore();
   install(grown);
   VectorSink a;
   ASSERT_TRUE(ZipFile(path, &index).readFileToStream("a.txt", a, 8));

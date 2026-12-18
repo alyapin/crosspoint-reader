@@ -148,6 +148,7 @@ const ZipIndex::Entry* ZipIndex::find(const char* name) const {
 bool ZipFile::buildIndex(ZipIndex& out) {
   out.entries.reset();
   out.count = 0;
+  out.stale = false;
 
   const ScopedOpenClose zip{*this};
   if (!zip || !loadZipDetails()) return false;
@@ -367,6 +368,7 @@ long ZipFile::findData(const char* filename, FileStatSlim* fileStat) {
     if (offset >= 0) return offset;
   }
   LOG_DBG("ZIP", "Index entry for %s does not match the archive, scanning", filename);
+  index->stale = true;
   index = nullptr;
   if (!loadFileStatSlim(filename, fileStat)) return -1;
   return getDataOffset(*fileStat);
