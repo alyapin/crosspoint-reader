@@ -10,7 +10,6 @@ namespace {
 constexpr const char* FLAG_PATH = "/.crosspoint/perf.on";
 constexpr const char* CSV_PATH = "/.crosspoint/perf.csv";
 constexpr const char* OLD_CSV_PATH = "/.crosspoint/perf.old.csv";
-constexpr size_t MAX_CSV_BYTES = 256 * 1024;
 constexpr size_t RING_ROWS = 32;
 
 // Allocated the first time tracing is on, then kept until reboot.
@@ -76,7 +75,7 @@ void endRender(const uint32_t saveStartMs) {
 void flush() {
   if (!ring || ring->size() == 0 || writeFailed) return;
   HalFile file = Storage.open(CSV_PATH, O_WRONLY | O_CREAT | O_APPEND);
-  if (file && file.fileSize() >= MAX_CSV_BYTES) {
+  if (file && rotateDue(file.fileSize(), repairAt)) {
     file.close();
     Storage.remove(OLD_CSV_PATH);
     Storage.rename(CSV_PATH, OLD_CSV_PATH);

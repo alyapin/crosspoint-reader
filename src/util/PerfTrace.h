@@ -68,6 +68,12 @@ class Ring {
 };
 
 inline constexpr size_t NO_REPAIR = SIZE_MAX;
+inline constexpr size_t MAX_CSV_BYTES = 256 * 1024;
+
+// A file still waiting for its cut keeps its name, so the cut lands on the fragment, not on a fresh file.
+inline bool rotateDue(const size_t size, const size_t repairAt) {
+  return repairAt == NO_REPAIR && size >= MAX_CSV_BYTES;
+}
 
 // Writes the header (into an empty file) and the queued rows, dropping each row once it is in.
 // A short write cuts the file back to its last complete line and leaves the rest queued: false.

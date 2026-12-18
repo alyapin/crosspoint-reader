@@ -215,6 +215,33 @@ TEST(PerfTraceAppend, FailedCutBlocksAppendsUntilRepaired) {
   EXPECT_EQ(file.data, good + format(rowAt(2)) + format(rowAt(3)));
 }
 
+// A fragment that pushes the file past the rotation size stays in place until its cut succeeds;
+// only then may the next flush rotate the (now clean) file.
+TEST(PerfTraceAppend, PendingCutHoldsRotation) {
+  Ring<4> ring;
+  size_t repairAt = perftrace::NO_REPAIR;
+  ring.push(rowAt(1));
+  FakeFile file;
+  file.data = perftrace::CSV_HEADER;
+  file.data.resize(perftrace::MAX_CSV_BYTES - 10, 'x');
+  file.data.back() = '\n';
+  const std::string good = file.data;
+  EXPECT_FALSE(perftrace::rotateDue(file.fileSize(), repairAt));
+
+  file.room = 30;
+  file.truncateFails = true;
+  EXPECT_FALSE(perftrace::appendRows(file, ring, repairAt));
+  EXPECT_GT(file.fileSize(), perftrace::MAX_CSV_BYTES);
+  EXPECT_EQ(repairAt, good.size());
+  EXPECT_FALSE(perftrace::rotateDue(file.fileSize(), repairAt));
+
+  file.room = SIZE_MAX;
+  file.truncateFails = false;
+  ASSERT_TRUE(perftrace::appendRows(file, ring, repairAt));
+  EXPECT_EQ(file.data, good + format(rowAt(1)));
+  EXPECT_TRUE(perftrace::rotateDue(file.fileSize(), repairAt));
+}
+
 TEST(PerfTraceInput, TurnPublishesItsPress) {
   TurnInput input;
   input.queued(100, true);
