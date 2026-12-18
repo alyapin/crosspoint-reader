@@ -145,3 +145,22 @@ TEST(FontCacheManagerTest, IncrementalPrewarmRequestsAccumulation) {
   ASSERT_EQ(1, font.prewarmCallCount);
   EXPECT_TRUE(font.prewarmCalls[0].accumulate);
 }
+
+TEST(FontCacheManagerTest, PrewarmScopeKeepsBuiltInGlyphsAndExplicitReleasesFreeThem) {
+  const std::map<int, EpdFontFamily> noBuiltinFonts;
+  const std::map<int, SdCardFont*> noSdFonts;
+  FontDecompressor decompressor;
+  FontCacheManager manager(noBuiltinFonts, noSdFonts, kNoTtfFonts);
+  manager.setFontDecompressor(&decompressor);
+
+  {
+    auto scope = manager.createPrewarmScope();
+  }
+  EXPECT_EQ(2, decompressor.trimCalls);
+  EXPECT_EQ(0, decompressor.clearCalls);
+
+  manager.clearCache();
+  EXPECT_EQ(1, decompressor.clearCalls);
+  manager.releaseSdFontCaches();
+  EXPECT_EQ(2, decompressor.clearCalls);
+}

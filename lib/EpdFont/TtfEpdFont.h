@@ -69,12 +69,14 @@ class TtfEpdFont {
 
   EpdFontFamily family() const;
 
-  // Per-scope reset (mirrors SdCardFont::clearCache): drop every face's cached
-  // page glyphs but KEEP the allocations (byte arena + vector capacity), so a
-  // page turn re-faults into buffers already sized to the book and stops touching
-  // the allocator once converged. Driven by FontCacheManager::clearCache() /
-  // PrewarmScope, symmetrically with the SD fonts.
+  // Drop every face's cached glyphs but KEEP the allocations (byte arena +
+  // vector capacity), so re-faulting fills buffers already sized to the book.
+  // Driven by FontCacheManager::clearCache().
   void clearCache();
+
+  // PrewarmScope boundary: cached glyphs stay for the next page. Only a face
+  // that dropped a bitmap under memory pressure is flushed, so it is retried.
+  void trimCache();
 
   // Heap-critical teardown (mirrors SdCardFont::releaseResidentCaches): free
   // every rebuildable cache — the byte arenas, glyph tables, and the lazy bold/
@@ -87,6 +89,9 @@ class TtfEpdFont {
   // Optional batch pre-warm of the REGULAR face (other styles fault lazily).
   bool build(const char* utf8);
   bool addCoverage(const char* utf8);
+
+  void logStats(const char* label);
+  void resetStats();
 
  private:
   // A borrowed source file (one per style role that the caller supplies).
@@ -114,6 +119,7 @@ class TtfEpdFont {
     bool wantItalic = false;  // request italic from the source (axis or oblique)
     bool inited = false;      // init attempted (lazy)
     bool ready = false;       // FreeType face live
+    bool dropped = false;     // a glyph is cached without its bitmap (arena grow failed)
     // GSUB 'liga' resolution (fi fl ff ffi ffl), resolved once at initFace():
     // ligGid[i] is the raw glyph ID for U+FB00+i (0 = none), and ligPairs is
     // the EpdFont pair table (sorted by key) that routes applyLigatures() to
@@ -157,6 +163,8 @@ class TtfEpdFont {
   // sink calls releaseResidentCaches() on every TTF font, and tearing down
   // the very faces mid-fault would be use-after-free.
   bool evictionLocked_ = false;
+  uint32_t glyphHits_ = 0;
+  uint32_t glyphsRasterized_ = 0;
 };
 
 #endif  // CROSSPOINT_VECTOR_FONTS
