@@ -3,6 +3,7 @@
 #include <HalStorage.h>
 #include <InflateStream.h>
 #include <Logging.h>
+#include <Memory.h>
 
 #include <algorithm>
 #include <cstring>
@@ -20,6 +21,9 @@ constexpr uint16_t ZIP_METHOD_DEFLATED = 8;
 // Central directory header excluding the filename, extra field, and comment.
 constexpr size_t CENTRAL_HEADER_BYTES = 46;
 constexpr uint32_t CENTRAL_HEADER_SIGNATURE = 0x02014b50;
+// Lookups match names shorter than this; longer entries are never found.
+constexpr uint16_t MAX_NAME_BYTES = 256;
+constexpr size_t INDEX_WINDOW_BYTES = 1024;
 
 uint16_t readLe16(const uint8_t* bytes) {
   uint16_t value;
@@ -129,7 +133,93 @@ bool ZipFile::loadAllFileStatSlims() {
   return true;
 }
 
-bool ZipFile::loadFileStatSlim(const char* filename, FileStatSlim* fileStat) {
+const ZipIndex::Entry* ZipIndex::find(const char* name) const {
+  const size_t len = strlen(name);
+  if (len >= MAX_NAME_BYTES) return nullptr;
+  const uint64_t hash = ZipFile::fnvHash64(name, len);
+  const Entry* begin = entries.get();
+  const Entry* end = begin + count;
+  const Entry* it = std::lower_bound(begin, end, hash, [len](const Entry& entry, const uint64_t key) {
+    return before(entry, key, static_cast<uint16_t>(len));
+  });
+  return it != end && it->hash == hash && it->nameLen == len ? it : nullptr;
+}
+
+bool ZipFile::buildIndex(ZipIndex& out) {
+  out.entries.reset();
+  out.count = 0;
+  out.stale = false;
+
+  const ScopedOpenClose zip{*this};
+  if (!zip || !loadZipDetails()) return false;
+
+  const uint16_t capacity = zipDetails.totalEntries;
+  if (capacity == 0 || capacity > ZipIndex::MAX_ENTRIES) return false;
+  auto entries = makeUniqueNoThrow<ZipIndex::Entry[]>(capacity);
+  auto window = makeUniqueNoThrow<uint8_t[]>(INDEX_WINDOW_BYTES);
+  if (!entries || !window) {
+    LOG_ERR("ZIP", "No memory for a %u-entry index (%zu bytes)", capacity, capacity * sizeof(ZipIndex::Entry));
+    return false;
+  }
+
+  // window holds the archive bytes [windowStart, windowStart + windowLen)
+  uint32_t windowStart = 0;
+  size_t windowLen = 0;
+  const auto view = [&](const uint32_t pos, const size_t len) -> const uint8_t* {
+    if (pos >= windowStart && pos - windowStart + len <= windowLen) return window.get() + (pos - windowStart);
+    windowLen = 0;
+    if (!file.seek(pos)) return nullptr;
+    const int bytesRead = file.read(window.get(), INDEX_WINDOW_BYTES);
+    if (bytesRead < static_cast<int>(len)) return nullptr;
+    windowStart = pos;
+    windowLen = static_cast<size_t>(bytesRead);
+    return window.get();
+  };
+
+  // Walks the directory as the lookup scan does, so both find the same entries. It ends where
+  // no further record can be read, which for a whole directory is just past its last entry.
+  uint16_t walked = 0;
+  uint16_t count = 0;
+  uint32_t pos = zipDetails.centralDirOffset;
+  while (const uint8_t* header = view(pos, CENTRAL_HEADER_BYTES)) {
+    if (readLe32(header) != CENTRAL_HEADER_SIGNATURE) break;
+    if (walked++ == capacity) {
+      LOG_ERR("ZIP", "Central directory holds more than its %u entries", capacity);
+      return false;
+    }
+    const uint16_t nameLen = readLe16(header + 28);
+    const uint32_t next = pos + CENTRAL_HEADER_BYTES + nameLen + readLe16(header + 30) + readLe16(header + 32);
+    if (nameLen < MAX_NAME_BYTES) {
+      const uint8_t* record = view(pos, CENTRAL_HEADER_BYTES + nameLen);
+      if (!record) return false;
+      const ZipIndex::Entry entry = {fnvHash64(reinterpret_cast<const char*>(record + CENTRAL_HEADER_BYTES), nameLen),
+                                     readLe32(record + 42),
+                                     readLe32(record + 20),
+                                     readLe32(record + 24),
+                                     nameLen,
+                                     readLe16(record + 10)};
+      // After its equals, so a duplicated name resolves to its first directory entry, as the scan does.
+      ZipIndex::Entry* const end = entries.get() + count++;
+      ZipIndex::Entry* const slot = std::upper_bound(
+          entries.get(), end, entry,
+          [](const ZipIndex::Entry& a, const ZipIndex::Entry& b) { return ZipIndex::before(a, b.hash, b.nameLen); });
+      std::move_backward(slot, end, end + 1);
+      *slot = entry;
+    }
+    pos = next;
+  }
+  if (walked != capacity) {
+    LOG_ERR("ZIP", "Central directory read ended after %u of %u entries", walked, capacity);
+    return false;
+  }
+
+  out.entries = std::move(entries);
+  out.count = count;
+  out.archiveSize = file.size();
+  return true;
+}
+
+bool ZipFile::loadFileStatSlim(const char* filename, FileStatSlim* fileStat, bool* fromIndex) {
   if (!fileStatSlimCache.empty()) {
     const auto it = fileStatSlimCache.find(filename);
     if (it != fileStatSlimCache.end()) {
@@ -137,6 +227,17 @@ bool ZipFile::loadFileStatSlim(const char* filename, FileStatSlim* fileStat) {
       return true;
     }
     return false;
+  }
+
+  if (index) {
+    const ZipIndex::Entry* entry = index->find(filename);
+    if (!entry) return false;
+    fileStat->method = entry->method;
+    fileStat->compressedSize = entry->compressedSize;
+    fileStat->uncompressedSize = entry->uncompressedSize;
+    fileStat->localHeaderOffset = entry->localHeaderOffset;
+    if (fromIndex) *fromIndex = true;
+    return true;
   }
 
   if (lastLookupValid && lastLookupName == filename) {
@@ -212,7 +313,7 @@ bool ZipFile::loadFileStatSlim(const char* filename, FileStatSlim* fileStat) {
   return false;
 }
 
-long ZipFile::getDataOffset(const FileStatSlim& fileStat) {
+long ZipFile::getDataOffset(const FileStatSlim& fileStat, const char* expectedName) {
   const ScopedOpenClose zip{*this};
   if (!zip) return -1;
 
@@ -237,7 +338,40 @@ long ZipFile::getDataOffset(const FileStatSlim& fileStat) {
 
   const uint16_t filenameLength = pLocalHeader[26] + (pLocalHeader[27] << 8);
   const uint16_t extraOffset = pLocalHeader[28] + (pLocalHeader[29] << 8);
+  if (expectedName) {
+    const size_t expectedLength = strlen(expectedName);
+    // With flag bit 3 the sizes follow the data instead.
+    const bool sizesInHeader = (readLe16(pLocalHeader + 6) & 0x08) == 0;
+    if (filenameLength != expectedLength || readLe16(pLocalHeader + 8) != fileStat.method ||
+        (sizesInHeader && (readLe32(pLocalHeader + 18) != fileStat.compressedSize ||
+                           readLe32(pLocalHeader + 22) != fileStat.uncompressedSize))) {
+      return -1;
+    }
+    char name[64];
+    for (size_t done = 0; done < expectedLength;) {
+      const size_t chunk = std::min(sizeof(name), expectedLength - done);
+      if (file.read(name, chunk) != static_cast<int>(chunk) || memcmp(name, expectedName + done, chunk) != 0) {
+        return -1;
+      }
+      done += chunk;
+    }
+  }
   return fileOffset + localHeaderSize + filenameLength + extraOffset;
+}
+
+long ZipFile::findData(const char* filename, FileStatSlim* fileStat) {
+  bool fromIndex = false;
+  if (!loadFileStatSlim(filename, fileStat, &fromIndex)) return -1;
+  if (!fromIndex) return getDataOffset(*fileStat);
+  if (file.size() == index->archiveSize) {
+    const long offset = getDataOffset(*fileStat, filename);
+    if (offset >= 0) return offset;
+  }
+  LOG_DBG("ZIP", "Index entry for %s does not match the archive, scanning", filename);
+  index->stale = true;
+  index = nullptr;
+  if (!loadFileStatSlim(filename, fileStat)) return -1;
+  return getDataOffset(*fileStat);
 }
 
 bool ZipFile::loadZipDetails() {
@@ -396,15 +530,17 @@ uint8_t* ZipFile::readFileToMemory(const char* filename, size_t* size, const boo
   if (!zip) return nullptr;
 
   FileStatSlim fileStat = {};
-  if (!loadFileStatSlim(filename, &fileStat)) return nullptr;
-
-  const long fileOffset = getDataOffset(fileStat);
+  const long fileOffset = findData(filename, &fileStat);
   if (fileOffset < 0) return nullptr;
 
   file.seek(fileOffset);
 
   const auto deflatedDataSize = fileStat.compressedSize;
   const auto inflatedDataSize = fileStat.uncompressedSize;
+  if (trailingNullByte && inflatedDataSize == UINT32_MAX) {
+    LOG_ERR("ZIP", "Entry %s is too large to read into memory", filename);
+    return nullptr;
+  }
   const auto dataSize = trailingNullByte ? inflatedDataSize + 1 : inflatedDataSize;
   const auto data = static_cast<uint8_t*>(malloc(dataSize));
   if (data == nullptr) {
@@ -473,9 +609,7 @@ bool ZipFile::readFileToStream(const char* filename, Print& out, const size_t ch
   if (!zip) return false;
 
   FileStatSlim fileStat = {};
-  if (!loadFileStatSlim(filename, &fileStat)) return false;
-
-  const long fileOffset = getDataOffset(fileStat);
+  const long fileOffset = findData(filename, &fileStat);
   if (fileOffset < 0) return false;
 
   file.seek(fileOffset);

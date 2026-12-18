@@ -39,6 +39,8 @@ Epub::Epub(std::string filepath, const std::string& cacheDir) : filepath(std::mo
   }
 }
 
+Epub::~Epub() = default;
+
 namespace {
 constexpr const char* FB2_PENDING = "/fb2.pos";
 constexpr const char* FB2_PROGRESS = "/progress.bin";
@@ -605,6 +607,11 @@ CssParser::ParseResult Epub::parseCssFiles(const CssParser::CacheStatus existing
 // means normal ZIP reads should be used. A hard error refuses the open with a
 // user-presentable reason.
 bool Epub::openProtection() {
+  // Without an encryption manifest openProtectedBook opens nothing; the index answers that without a scan.
+  if (zipIndex && !zipIndex->contains("META-INF/encryption.xml")) {
+    decryptor.reset();
+    return true;
+  }
   std::string err;
   decryptor = freeink::content::openProtectedBook(archivePath, err);
   if (!err.empty()) {
@@ -618,12 +625,18 @@ bool Epub::openProtection() {
   return true;
 }
 
-bool Epub::load(const bool buildIfMissing, const bool skipLoadingCss, const bool mayConvertFb2) {
+bool Epub::load(const bool buildIfMissing, const bool skipLoadingCss, const bool mayConvertFb2,
+                const bool indexArchive) {
   LOG_DBG("EBP", "Loading ePub: %s", filepath.c_str());
 
   if (archivePath != filepath && (buildIfMissing || Storage.exists((cachePath + "/book.bin").c_str())) &&
       !ensureArchive(mayConvertFb2)) {
     return false;
+  }
+  zipIndex.reset();
+  if (indexArchive && !Txt::isTxtOrMd(filepath)) {
+    zipIndex = makeUniqueNoThrow<ZipIndex>();
+    if (zipIndex && !ZipFile(archivePath).buildIndex(*zipIndex)) zipIndex.reset();
   }
   if (!openProtection()) return false;
 
@@ -1271,7 +1284,7 @@ uint8_t* Epub::readItemContentsToBytes(const std::string& itemHref, size_t* size
     return content;
   }
 
-  const auto content = ZipFile(archivePath).readFileToMemory(path.c_str(), size, trailingNullByte);
+  const auto content = ZipFile(archivePath, zipIndex.get()).readFileToMemory(path.c_str(), size, trailingNullByte);
   if (!content) {
     LOG_DBG("EBP", "Failed to read item %s", path.c_str());
     return nullptr;
@@ -1304,7 +1317,7 @@ bool Epub::readItemContentsToStream(const std::string& itemHref, Print& out, con
     return true;
   }
 
-  return ZipFile(archivePath).readFileToStream(path.c_str(), out, chunkSize, allowEarlyStop);
+  return ZipFile(archivePath, zipIndex.get()).readFileToStream(path.c_str(), out, chunkSize, allowEarlyStop);
 }
 
 bool Epub::extractItemToFile(const std::string& itemHref, const std::string& destPath) const {
@@ -1333,7 +1346,7 @@ bool Epub::getItemSize(const std::string& itemHref, size_t* size) const {
     return false;
   }
   const std::string path = FsHelpers::normalisePath(itemHref);
-  return ZipFile(archivePath).getInflatedFileSize(path.c_str(), size);
+  return ZipFile(archivePath, zipIndex.get()).getInflatedFileSize(path.c_str(), size);
 }
 
 int Epub::getSpineItemsCount() const {
