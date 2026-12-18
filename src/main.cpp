@@ -56,6 +56,7 @@
 #include "util/BookProgress.h"
 #include "util/ButtonNavigator.h"
 #include "util/LightSleep.h"
+#include "util/PerfTrace.h"
 #include "util/PluginEvents.h"
 #include "util/ScreenshotUtil.h"
 #include "util/Timezones.h"
@@ -728,6 +729,7 @@ void setup() {
   }
 
   HalSystem::checkPanic();
+  perftrace::refresh();
 
   APP_STATE.loadFromFile();
   const bool isSleepWake = wakeupReason == HalGPIO::WakeupReason::PowerButton;
@@ -904,6 +906,7 @@ void setup() {
     APP_STATE.openEpubPath = "";
     APP_STATE.readerActivityLoadCount++;
     APP_STATE.saveToFile();
+    if (isSleepWake) perftrace::noteWake();
     activityManager.goToReader(path, allowFastInitialReaderRefresh);
   }
 
