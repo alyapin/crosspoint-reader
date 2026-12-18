@@ -467,8 +467,8 @@ void EpubReaderActivity::bookPagerTick() {
   RenderLock lock(RenderLock::Mode::Try);
   if (!lock.ownsLock()) return;
   pagerHasWork = false;
-  // Footer switched off, or the page turner's radio holds the heap: let the off-screen build go.
-  if (!SETTINGS.statusBarSpec().showsBookFooter() || bleturner::holdsHeap()) {
+  // The page turner's radio holds the heap: let the off-screen build go.
+  if (bleturner::holdsHeap()) {
     stopBookPager();
     return;
   }
@@ -478,16 +478,24 @@ void EpubReaderActivity::bookPagerTick() {
     stopBookPager();
     return;
   }
+  // The footer counts every chapter. Without it only the next chapter is laid out, so the turn into it
+  // does not wait for its build.
+  const bool countPages = SETTINGS.statusBarSpec().showsBookFooter();
   // Counts are kept for the open chapter's layout; a build for any other layout is wasted.
   const ReaderRenderSpec spec = SETTINGS.readerRenderSpec(buildViewportWidth, buildViewportHeight);
   const uint32_t layoutKey = BookFooter::layoutKey(spec);
-  if (!bookFooter.tracksLayout(layoutKey)) {
+  if (countPages && !bookFooter.tracksLayout(layoutKey)) {
     stopBookPager();
     return;
   }
   // Another screen covered the reader since the build started; it may have used the CSS parser.
   if (pagerSection && (activityManager.visit() != pagerVisit || pagerLayoutKey != layoutKey)) stopBookPager();
-  pagerHasWork = pagerSection || bookFooter.nextSpineToPaginate(currentSpineIndex) >= 0;
+  if (pagerSection && !countPages && pagerSpine != currentSpineIndex + 1) stopBookPager();
+  const int ahead = currentSpineIndex + 1;
+  const bool aheadReady =
+      ahead >= epub->getSpineItemsCount() || (laidOutAheadSpine == ahead && laidOutAheadKey == layoutKey);
+  const int nextSpine = countPages ? bookFooter.nextSpineToPaginate(currentSpineIndex) : aheadReady ? -1 : ahead;
+  pagerHasWork = pagerSection || nextSpine >= 0;
   if (millis() - lastRenderCompleteMs < PAGER_IDLE_MS) return;
   if (buttonContactClosed() || anyButtonPressed() || pendingTurns.pending() || !buildTickHeapGate()) return;
   if (!pagerHasWork) return;
@@ -495,20 +503,41 @@ void EpubReaderActivity::bookPagerTick() {
   // which then goes unseen.
   HalPowerManager::Lock fullSpeed;
 
+  // The chapter's layout is on SD: count it for the footer.
+  const auto laidOut = [this, countPages, layoutKey](const int spine, const Section& chapter) {
+    laidOutAheadSpine = spine;
+    laidOutAheadKey = layoutKey;
+    if (!countPages) return;
+    bookFooter.noteChapter(layoutKey, spine, chapter);
+    bookFooter.persist();
+    // The last estimated chapter is counted: drop the "≈" now, not at the next page turn.
+    if (bookFooter.estimateOutdated()) requestUpdate();
+  };
+  // A failed build would likely fail again: not retried until the book is reopened.
+  const auto skip = [this, layoutKey](const int spine) {
+    bookFooter.skipSpine(spine);
+    laidOutAheadSpine = spine;
+    laidOutAheadKey = layoutKey;
+  };
+
   if (!pagerSection) {
-    const int spine = bookFooter.nextSpineToPaginate(currentSpineIndex);
+    const int spine = nextSpine;
     if (spine < 0) return;
     auto next = makeUniqueNoThrow<Section>(epub, spine, renderer);
     if (!next) return;
     if (next->loadSectionFile(spec) && !next->isPartial()) {
-      bookFooter.noteChapter(layoutKey, spine, *next);
-      bookFooter.persist();
-      if (bookFooter.estimateOutdated()) requestUpdate();
+      laidOut(spine, *next);
       return;
     }
-    if (!next->startBuild(spec)) {
+#if BOARD_HAS_PSRAM
+    // PSRAM has room to keep the fonts' tables, prewarmed for the next page, through an off-screen build.
+    const bool releaseFontCaches = !renderer.getTtfFonts().empty();
+#else
+    const bool releaseFontCaches = true;
+#endif
+    if (!next->startBuild(spec, nullptr, releaseFontCaches)) {
       LOG_ERR("ERS", "Book pager: failed to start spine %d", spine);
-      bookFooter.skipSpine(spine);
+      skip(spine);
       return;
     }
     pagerSection = std::move(next);
@@ -527,14 +556,11 @@ void EpubReaderActivity::bookPagerTick() {
   }
   if (!built) {
     LOG_ERR("ERS", "Book pager: build failed in spine %d", pagerSpine);
-    bookFooter.skipSpine(pagerSpine);
+    skip(pagerSpine);
     stopBookPager();
   } else if (pagerSection->isBuildComplete()) {
-    bookFooter.noteChapter(pagerLayoutKey, pagerSpine, *pagerSection);
+    laidOut(pagerSpine, *pagerSection);
     stopBookPager();
-    bookFooter.persist();
-    // The last estimated chapter is counted: drop the "≈" now, not at the next page turn.
-    if (bookFooter.estimateOutdated()) requestUpdate();
   }
 }
 

@@ -155,6 +155,7 @@ class EpubReaderActivity final : public ReaderActivity {
   bool anyButtonPressed() const;
   // Book footer (whole-book page, time left). Chapters other than the open one are laid out off
   // screen, one at a time, while the reader idles on a finished chapter, until every count is exact.
+  // With the footer off, only the next chapter is laid out ahead.
   BookFooter bookFooter;
   std::unique_ptr<Section> pagerSection;
   int pagerSpine = -1;
@@ -171,6 +172,9 @@ class EpubReaderActivity final : public ReaderActivity {
 #endif
   // At the last pager tick some chapter was still uncounted for this layout.
   bool pagerHasWork = true;
+  // A spine item laid out off screen (or failed) for laidOutAheadKey, so the pager does not reopen it.
+  int laidOutAheadSpine = -1;
+  uint32_t laidOutAheadKey = 0;
   void bookPagerTick();
   // Makes the queued page turns, all before the next render; a new chapter is laid out first.
   void applyQueuedTurns();
