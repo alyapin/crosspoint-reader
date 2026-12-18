@@ -137,7 +137,8 @@ class EpubReaderActivity final : public ReaderActivity {
   bool partialRebuildStartFailed = false;
 
   DeferredProgress progressWrite;
-  // A page was drawn since flushProgress() last ran.
+  // A page was drawn since flushProgress() last ran. Idle frames write once per drawn page, so a failing
+  // card is not retried every frame; exit and sleep retry regardless.
   bool pageWritesPending = false;
 
   static constexpr int BUILD_PAGES_PER_CHUNK = 8;

@@ -23,13 +23,13 @@ class DeferredProgress {
     pending = record;
   }
 
-  // write(record) returns false on failure; a failed position is not retried until the next page is drawn.
+  // write(record) returns false on failure; a failed position stays pending for the next flush.
   template <typename Write>
   void flush(Write&& write) {
     if (!pending) return;
     const ProgressRecord record = *pending;
-    pending.reset();
     if (!write(record)) return;
+    pending.reset();
     savedSpine = record.spine;
     savedPage = record.page;
     savedPageCount = record.pageCount;

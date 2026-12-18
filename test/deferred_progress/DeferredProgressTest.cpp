@@ -73,18 +73,32 @@ TEST(DeferredProgress, BuildingChapterIsWrittenOnEveryDraw) {
   EXPECT_EQ(writer.written[1].pageCount, 38);
 }
 
-TEST(DeferredProgress, FailedWriteWaitsForTheNextDraw) {
+TEST(DeferredProgress, FailedWriteIsRetriedByTheNextFlush) {
   DeferredProgress progress;
   Writer writer;
   writer.ok = false;
   progress.noteShown(at(2, 5), 10);
   progress.flush(std::ref(writer));
-  progress.flush(std::ref(writer));
-  EXPECT_EQ(writer.written.size(), 1u);
+  // Exit or sleep flushes again with no new page drawn.
   writer.ok = true;
+  progress.flush(std::ref(writer));
+  progress.flush(std::ref(writer));
+  ASSERT_EQ(writer.written.size(), 2u);
+  EXPECT_EQ(writer.written[1].spine, 2);
+  EXPECT_EQ(writer.written[1].page, 5);
+}
+
+TEST(DeferredProgress, PageDrawnAfterAFailedWriteReplacesIt) {
+  DeferredProgress progress;
+  Writer writer;
+  writer.ok = false;
   progress.noteShown(at(2, 5), 10);
   progress.flush(std::ref(writer));
-  EXPECT_EQ(writer.written.size(), 2u);
+  writer.ok = true;
+  progress.noteShown(at(2, 6), 10);
+  progress.flush(std::ref(writer));
+  ASSERT_EQ(writer.written.size(), 2u);
+  EXPECT_EQ(writer.written[1].page, 6);
 }
 
 TEST(DeferredProgress, DirectWriteDropsTheOlderPendingPosition) {
