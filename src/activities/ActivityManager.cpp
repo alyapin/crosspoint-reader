@@ -385,8 +385,8 @@ void ActivityManager::goToFullScreenMessage(std::string message, EpdFontFamily::
 
 void ActivityManager::goHome(HomeMenuItem initialMenuItem, bool cleanInitialRefresh) {
 #if FREEINK_DEVICE_X4PRO || FREEINK_DEVICE_X4 || FREEINK_DEVICE_X3
-  // The fork's readers use the Setka home: no menu to preselect, and it always
-  // paints its first frame with HALF.
+  // The fork's readers use the Setka home: no menu to preselect, and its first
+  // frame follows the OS screens' refresh budget (setka::ScreenCadence).
   (void)initialMenuItem;
   (void)cleanInitialRefresh;
   replaceActivity(std::make_unique<SetkaHomeActivity>(renderer, mappedInput));

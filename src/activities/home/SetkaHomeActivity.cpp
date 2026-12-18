@@ -90,7 +90,7 @@ bool generateThumb(RecentBook& book, const int height, const int otherHeight) {
       return false;
     }
     if (!xtc->load() || !xtc->generateThumbBmp(height)) return false;
-    xtc->generateThumbBmp(otherHeight);
+    if (otherHeight > 0) xtc->generateThumbBmp(otherHeight);
     book.coverBmpPath = xtc->getThumbBmpPath();
     return true;
   }
@@ -102,19 +102,14 @@ constexpr size_t snapshotBytes(const int height) { return size_t(height * 2 / 3)
 
 // The covers as last drawn into the frame buffer, so a repaint copies them back
 // instead of reading the thumbs again. Kept across visits in PSRAM; without it
-// for one visit only, as three covers (about 10.6 KB) are too much to hold in
-// the heap while a book is open. Portrait only: there a snapshot's byte padding
-// runs along the cover's height, into the empty space above and below it, so
-// the copy back is pixel exact.
+// only while Home shows its covers, as three (about 10.6 KB) are too much to
+// hold in the heap while a book or a thumb is decoded. Portrait only: there a
+// snapshot's byte padding runs along the cover's height, into the empty space
+// above and below it, so the copy back is pixel exact.
 class CoverSnapshots {
  public:
-  void acquire() {
-#if BOARD_HAS_PSRAM
-    if (!buffer) buffer = HalMemory::allocatePsram(kBytes);
-#else
-    buffer = makeUniqueNoThrow<uint8_t[]>(kBytes);
-#endif
-  }
+  static constexpr int kSlots = 3;
+
   void release() {
 #if !BOARD_HAS_PSRAM
     buffer.reset();
@@ -133,6 +128,13 @@ class CoverSnapshots {
     Entry& entry = entries[slot];
     entry.valid = false;
     const GfxRenderer::Orientation orientation = renderer.getOrientation();
+    if (!buffer) {
+#if BOARD_HAS_PSRAM
+      buffer = HalMemory::allocatePsram(kBytes);
+#else
+      buffer = makeUniqueNoThrow<uint8_t[]>(kBytes);
+#endif
+    }
     if (!buffer ||
         (orientation != GfxRenderer::Orientation::Portrait &&
          orientation != GfxRenderer::Orientation::PortraitInverted) ||
@@ -146,7 +148,7 @@ class CoverSnapshots {
  private:
   static constexpr size_t kCurrentBytes = snapshotBytes(kCurrentCoverHeight);
   static constexpr size_t kOtherBytes = snapshotBytes(kCurrentCoverHeight * kOtherCoverPercent / 100);
-  static constexpr size_t kBytes = kCurrentBytes + 2 * kOtherBytes;
+  static constexpr size_t kBytes = kCurrentBytes + (kSlots - 1) * kOtherBytes;
   static size_t offset(const int slot) { return slot == 0 ? 0 : kCurrentBytes + (slot - 1) * kOtherBytes; }
   static size_t capacity(const int slot) { return slot == 0 ? kCurrentBytes : kOtherBytes; }
 
@@ -160,7 +162,7 @@ class CoverSnapshots {
     uint32_t epoch = 0;
     bool valid = false;
   };
-  std::array<Entry, 3> entries{};
+  std::array<Entry, kSlots> entries{};
 #if BOARD_HAS_PSRAM
   HalMemory::PsramBuffer buffer;
 #else
@@ -181,7 +183,6 @@ void SetkaHomeActivity::onEnter() {
   // out until the state below is in place (same as LibraryListActivity).
   RenderLock lock(*this);
   Activity::onEnter();
-  coverSnapshots.acquire();
   loadBooks();
   if (rememberedTab >= 0 && (slotCount > 0 ? slots[0].book.path : std::string()) != rememberedNewest) {
     rememberedTab = -1;
@@ -349,6 +350,7 @@ bool SetkaHomeActivity::generateMissingThumbs() {
         (!slot.thumbPath.empty() && Storage.exists(slot.thumbPath.c_str()))) {
       continue;
     }
+    coverSnapshots.release();
     if (!generateThumb(slot.book, slot.thumbHeight, slot.thumbHeight == currentHeight ? otherHeight : currentHeight)) {
       continue;
     }
@@ -522,6 +524,7 @@ void SetkaHomeActivity::drawTabs(UiScreen& screen, const int top, const int bott
 }
 
 void SetkaHomeActivity::drawCover(Slot& slot, const int x, const int y, const int width, const int height) {
+  static_assert(kMaxCovers == CoverSnapshots::kSlots);
   const int index = static_cast<int>(&slot - slots.data());
   const Rect rect{x, y, width, height};
   slot.coverDrawn = coverSnapshots.restore(renderer, index, slot.thumbPath, rect);

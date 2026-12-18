@@ -107,8 +107,9 @@ class RefreshCadence {
 // The OS screens (Home, its tabs and menus, shelves) enter FAST instead and share
 // one RefreshBudget: a HALF every kScreensPerHalf screen changes, every
 // kFastUpdatesPerHalf updates, and after a screen that leaves heavy residue.
-// Six: five FAST changes (~500 ms each) cost about the HALF (~1720 ms) the change
-// used to take, and a typical trip (Home, a tab, a list, back) stays within them.
+// Six: one HALF per six changes refreshes for ~4.2 s (5 x 500 + 1720 ms) instead
+// of ~10.3 s (6 x 1720 ms), and a typical trip (Home, a tab, a list, back) stays
+// within them.
 constexpr int kScreensPerHalf = 6;
 
 class ScreenCadence {
