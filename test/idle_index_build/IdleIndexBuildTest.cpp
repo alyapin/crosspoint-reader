@@ -13,7 +13,7 @@ TEST(IdleIndexBuild, WaitsForHomeToBeIdleLongEnough) {
 
 TEST(IdleIndexBuild, TriesOncePerIdleStretch) {
   IdleIndexBuild build;
-  for (const Outcome outcome : {Outcome::Built, Outcome::NotNeeded, Outcome::Interrupted}) {
+  for (const Outcome outcome : {Outcome::Built, Outcome::NotNeeded, Outcome::Interrupted, Outcome::Deferred}) {
     build.record(1000, outcome);
     EXPECT_FALSE(build.due(60000, 1000, true));
     // Input starts a new stretch, which gets its own attempt.
@@ -34,4 +34,10 @@ TEST(IdleIndexBuild, SurvivesTheMillisWrap) {
   const uint32_t last = UINT32_MAX - 500;
   EXPECT_FALSE(build.due(last + 1000, last, true));
   EXPECT_TRUE(build.due(last + IdleIndexBuild::IDLE_MS, last, true));
+}
+
+TEST(IdleIndexBuild, NeedsTheReaderBackgroundBuildHeap) {
+  EXPECT_TRUE(IdleIndexBuild::heapAllows(IdleIndexBuild::MIN_FREE_HEAP, IdleIndexBuild::MIN_MAX_ALLOC));
+  EXPECT_FALSE(IdleIndexBuild::heapAllows(IdleIndexBuild::MIN_FREE_HEAP - 1, IdleIndexBuild::MIN_MAX_ALLOC));
+  EXPECT_FALSE(IdleIndexBuild::heapAllows(IdleIndexBuild::MIN_FREE_HEAP, IdleIndexBuild::MIN_MAX_ALLOC - 1));
 }
