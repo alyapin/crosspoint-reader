@@ -231,25 +231,66 @@ TEST_F(LibraryBuilderTest, DirectoryResumeFailureRetainsPreviousIndex) {
   EXPECT_EQ(fake::files[INDEX]->bytes, old);
 }
 
-TEST_F(LibraryBuilderTest, StopRequestKeepsPreviousIndexAndDirtyMarker) {
-  initial();
-  const auto old = fake::files[INDEX]->bytes;
-  fake::add("/c.epub");
+namespace {
+
+constexpr char STAGE[] = "/.crosspoint/library.stage";
+constexpr char NEW_INDEX[] = "/.crosspoint/library.new";
+
+// A previous index for a.epub and b.epub, twenty new books, and the dirty marker.
+void staleLibrary() {
+  fake::reset();
+  bookMetadata.clear();
+  fake::add("/a.epub");
+  fake::add("/b.epub");
+  BuildStats first;
+  ASSERT_TRUE(buildLibraryIndex("/", first, true));
+  for (unsigned i = 0; i < 20; i++) fake::add(numbered("/new", i) + ".epub");
   ASSERT_TRUE(markLibraryIndexDirty());
+}
 
-  static int polls;
-  polls = 0;
-  EXPECT_FALSE(buildLibraryIndex("/", stats, true, [] { return ++polls >= 2; }));
-  EXPECT_TRUE(stats.interrupted);
-  EXPECT_EQ(polls, 2);
-  EXPECT_EQ(fake::files[INDEX]->bytes, old);
-  EXPECT_TRUE(isLibraryIndexDirty());
-  EXPECT_FALSE(fake::files.count("/.crosspoint/library.stage"));
+}  // namespace
 
-  EXPECT_TRUE(buildLibraryIndex("/", stats, true, [] { return false; }));
-  EXPECT_FALSE(stats.interrupted);
-  EXPECT_EQ(stats.books, 3);
-  EXPECT_FALSE(isLibraryIndexDirty());
+TEST_F(LibraryBuilderTest, StopIsPolledFromPriorLoadThroughEmit) {
+  staleLibrary();
+  static bool beforeStage, whileStaged, whileEmitting;
+  beforeStage = whileStaged = whileEmitting = false;
+  ASSERT_TRUE(buildLibraryIndex("/", stats, true, [] {
+    const bool staged = fake::files.count(STAGE) != 0;
+    const bool emitting = fake::files.count(NEW_INDEX) != 0;
+    beforeStage |= !staged;
+    whileStaged |= staged && !emitting;
+    whileEmitting |= emitting;
+    return false;
+  }));
+  EXPECT_TRUE(beforeStage);
+  EXPECT_TRUE(whileStaged);
+  EXPECT_TRUE(whileEmitting);
+}
+
+TEST_F(LibraryBuilderTest, StopAtAnyPollKeepsPreviousIndexAndDirtyMarker) {
+  static int polls, stopAt;
+  int stopPoints = 0;
+  for (stopAt = 1;; stopAt++) {
+    staleLibrary();
+    const auto old = fake::files[INDEX]->bytes;
+    polls = 0;
+    if (buildLibraryIndex("/", stats, true, [] { return ++polls == stopAt; })) {
+      EXPECT_FALSE(stats.interrupted);
+      EXPECT_EQ(stats.books, 22);
+      EXPECT_FALSE(isLibraryIndexDirty());
+      break;
+    }
+    stopPoints++;
+    SCOPED_TRACE(stopAt);
+    EXPECT_TRUE(stats.interrupted);
+    EXPECT_EQ(polls, stopAt);
+    EXPECT_EQ(fake::files[INDEX]->bytes, old);
+    EXPECT_TRUE(isLibraryIndexDirty());
+    EXPECT_FALSE(fake::files.count(STAGE));
+    EXPECT_FALSE(fake::files.count(std::string(STAGE) + ".f"));
+    EXPECT_FALSE(fake::files.count(NEW_INDEX));
+  }
+  EXPECT_GT(stopPoints, 10);
 }
 
 TEST_F(LibraryBuilderTest, StagingAndIndexWritesAreBatched) {
