@@ -261,6 +261,7 @@ struct WalkState {
   bool dedupDegraded = false;
   bool failed = false;
   bool readMetadata = false;
+  bool (*shouldStop)() = nullptr;
   LibraryIndexFile* previous = nullptr;
   BuildStats* stats = nullptr;
   uint16_t enriched = 0;
@@ -477,6 +478,10 @@ void walk(WalkState& st, const std::string& path, const int depth) {
 
   for (HalFile entry = dir.openNextFile(); entry; entry = dir.openNextFile()) {
     serviceBuilder(st.serviceUnits);
+    if (!st.failed && st.shouldStop && st.shouldStop()) {
+      st.failed = true;
+      st.stats->interrupted = true;
+    }
     if (st.failed || st.books >= CLIX_MAX_RECORDS) {
       entry.close();
       break;
@@ -1101,7 +1106,7 @@ bool markLibraryIndexDirty() {
 
 bool isLibraryIndexDirty() { return dirtyInMemory || Storage.exists(DIRTY_PATH); }
 
-bool buildLibraryIndex(const char* rootPath, BuildStats& stats, const bool readMetadata) {
+bool buildLibraryIndex(const char* rootPath, BuildStats& stats, const bool readMetadata, bool (*shouldStop)()) {
   const uint32_t startMs = millis();
   uint32_t serviceUnits = 0;
   stats = BuildStats{};
@@ -1180,6 +1185,7 @@ bool buildLibraryIndex(const char* rootPath, BuildStats& stats, const bool readM
   st.prior = priorList.get();
   st.priorCount = priorList ? priorCount : 0;
   st.readMetadata = readMetadata;
+  st.shouldStop = shouldStop;
   st.previous = previous.isOpen() ? &previous : nullptr;
   st.stats = &stats;
 
@@ -1206,7 +1212,11 @@ bool buildLibraryIndex(const char* rootPath, BuildStats& stats, const bool readM
   LOG_DBG("LIBIDX", "phase walk/metadata/stage: %ums", static_cast<unsigned>(millis() - walkStartMs));
 
   if (st.failed || !stageFlushed || !stageClosed || !foldersClosed) {
-    LOG_ERR("LIBIDX", "staging failed; keeping the previous index");
+    if (stats.interrupted) {
+      LOG_INF("LIBIDX", "walk interrupted; keeping the previous index");
+    } else {
+      LOG_ERR("LIBIDX", "staging failed; keeping the previous index");
+    }
     Storage.remove(STAGE_PATH);
     Storage.remove(folderStagePath.c_str());
     return false;

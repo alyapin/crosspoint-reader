@@ -15,6 +15,7 @@
 #include <HalSystem.h>
 #include <HalTiltSensor.h>
 #include <I18n.h>
+#include <LibraryBuilder.h>
 #include <Logging.h>
 #include <SPI.h>
 #include <TrustedTime.h>
@@ -55,6 +56,7 @@
 #include "stats/ReadingStats.h"
 #include "util/BookProgress.h"
 #include "util/ButtonNavigator.h"
+#include "util/IdleIndexBuild.h"
 #include "util/LightSleep.h"
 #include "util/PluginEvents.h"
 #include "util/ScreenshotUtil.h"
@@ -324,6 +326,16 @@ bool handleX4ProFrontlightDoubleClick() {
   lastX4ProPowerClickAt = 0;
   toggleFrontlight();
   return true;
+}
+
+static IdleIndexBuild::Outcome rebuildStaleLibraryIndex() {
+  if (!library::isLibraryIndexDirty()) return IdleIndexBuild::Outcome::NotNeeded;
+  library::BuildStats stats;
+  if (library::buildLibraryIndex("/", stats, SETTINGS.libraryUseMetadata != 0, [] { return gpio.rawInputActive(); })) {
+    LOG_INF("MAIN", "library index rebuilt while idle");
+    return IdleIndexBuild::Outcome::Built;
+  }
+  return stats.interrupted ? IdleIndexBuild::Outcome::Interrupted : IdleIndexBuild::Outcome::Failed;
 }
 
 // Bluetooth page turner (lib/BlePageTurner): what the module may ask of this firmware. The module
@@ -1217,6 +1229,20 @@ void loop() {
   const unsigned long activityStartTime = millis();
   activityManager.loop();
   const unsigned long activityDuration = millis() - activityStartTime;
+
+  // A stale library index is rebuilt while Home sits idle, so the next Library
+  // entry skips its blocking rebuild. The walk stops when a button contact
+  // closes. Not on touch boards: a tap cannot be read without the input poll,
+  // so one landing during the walk would be lost.
+  static IdleIndexBuild idleIndexBuild;
+  if (idleIndexBuild.due(
+          millis(), lastActivityTime,
+          !gpio.hasTouch() && WiFi.getMode() == WIFI_MODE_NULL && activityManager.isForegroundHomeShown())) {
+    RenderLock lock(RenderLock::Mode::Try);
+    if (lock.ownsLock() && !activityManager.isRenderQueued()) {
+      idleIndexBuild.record(lastActivityTime, rebuildStaleLibraryIndex());
+    }
+  }
 
   const unsigned long loopDuration = millis() - loopStartTime;
   if (loopDuration > maxLoopDuration) {

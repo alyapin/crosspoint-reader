@@ -231,6 +231,27 @@ TEST_F(LibraryBuilderTest, DirectoryResumeFailureRetainsPreviousIndex) {
   EXPECT_EQ(fake::files[INDEX]->bytes, old);
 }
 
+TEST_F(LibraryBuilderTest, StopRequestKeepsPreviousIndexAndDirtyMarker) {
+  initial();
+  const auto old = fake::files[INDEX]->bytes;
+  fake::add("/c.epub");
+  ASSERT_TRUE(markLibraryIndexDirty());
+
+  static int polls;
+  polls = 0;
+  EXPECT_FALSE(buildLibraryIndex("/", stats, true, [] { return ++polls >= 2; }));
+  EXPECT_TRUE(stats.interrupted);
+  EXPECT_EQ(polls, 2);
+  EXPECT_EQ(fake::files[INDEX]->bytes, old);
+  EXPECT_TRUE(isLibraryIndexDirty());
+  EXPECT_FALSE(fake::files.count("/.crosspoint/library.stage"));
+
+  EXPECT_TRUE(buildLibraryIndex("/", stats, true, [] { return false; }));
+  EXPECT_FALSE(stats.interrupted);
+  EXPECT_EQ(stats.books, 3);
+  EXPECT_FALSE(isLibraryIndexDirty());
+}
+
 TEST_F(LibraryBuilderTest, StagingAndIndexWritesAreBatched) {
   fake::reset();
   for (unsigned i = 0; i < 128; i++) fake::add("/book" + numbered("", i) + ".txt");
