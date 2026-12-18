@@ -128,8 +128,9 @@ void LibraryListActivity::onExit() {
 }
 
 bool LibraryListActivity::openIndex() {
+  const bool ok = index.open(library::libraryIndexPath());
   rowGeneration++;
-  return index.open(library::libraryIndexPath());
+  return ok;
 }
 
 void LibraryListActivity::closeIndex() {
