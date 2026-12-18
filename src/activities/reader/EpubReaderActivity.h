@@ -16,6 +16,7 @@
 #include "BookmarkEntry.h"
 #include "ChapterPosition.h"
 #include "ClipSelectionActivity.h"
+#include "DeferredProgress.h"
 #include "EpubReaderMenuActivity.h"
 #include "LinkNoteTitle.h"
 #include "PageTurnQueue.h"
@@ -134,9 +135,9 @@ class EpubReaderActivity final : public ReaderActivity {
   uint16_t buildViewportHeight = 0;
   bool partialRebuildStartFailed = false;
 
-  int lastSavedSpineIndex = -1;
-  int lastSavedPage = -1;
-  int lastSavedPageCount = -1;
+  DeferredProgress progressWrite;
+  // A page was drawn since flushProgress() last ran.
+  bool pageWritesPending = false;
 
   static constexpr int BUILD_PAGES_PER_CHUNK = 8;
   static constexpr int BACKGROUND_BUILD_PAGES_PER_TICK = 2;
@@ -209,6 +210,9 @@ class EpubReaderActivity final : public ReaderActivity {
   void clearDeferredReposition();
   void rememberCurrentContentOffset();
   bool saveProgress(int spineIndex, int currentPage, int pageCount);
+  bool writeProgress(const ProgressRecord& record);
+  // Writes the position of the page last drawn and the book footer's counts; the render lock is held.
+  void flushProgress();
   void jumpToPercent(int percent);
   bool locateBookBytes(size_t targetSize, int& spineIndex, float& spineProgress) const;
   void restoreFb2Position(bool progressLoaded);
@@ -298,6 +302,8 @@ class EpubReaderActivity final : public ReaderActivity {
       : ReaderActivity("EpubReader", renderer, mappedInput, std::move(bookPath), allowFastInitialRefresh) {}
   ~EpubReaderActivity() override;
 
+  void onExit() override;
+  void prepareForSleep() override;
   void loop() override;
   void render(RenderLock&& lock) override;
 

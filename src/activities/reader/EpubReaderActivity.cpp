@@ -741,6 +741,13 @@ void EpubReaderActivity::loop() {
   rememberBookOnceRendered();
   serviceReadingStats();
 
+  // The drawn page is on the panel: write its position in a frame with no input to act on.
+  if (!pendingTurns.pending() && !gpio.wasAnyPressed() && !gpio.wasAnyReleased() && !gpio.wasTouchActivity() &&
+      !buttonContactClosed()) {
+    RenderLock lock(RenderLock::Mode::Try);
+    if (lock.ownsLock() && pageWritesPending) flushProgress();
+  }
+
   // The radio stopped for a chapter build: once the render task has let go of the lock, that page
   // is on screen; once the build tick below has finished the chapter, no parser is left alive and
   // the radio may start again.
@@ -1508,6 +1515,8 @@ bool EpubReaderActivity::launchKOReaderSync() {
   std::string localChapterName = (tocIdx >= 0) ? epub->getTocItem(tocIdx).title : "";
   const std::string savedEpubPath = epub->getPath();
 
+  // The book footer's counts; the destructor cannot write them once epub is released below.
+  flushProgress();
   if (!saveProgress(currentSpineIndex, currentPage, totalPages)) {
     LOG_ERR("KOSync", "Aborting sync because current progress could not be saved");
     pendingSyncSaveError = true;
@@ -2132,15 +2141,10 @@ void EpubReaderActivity::renderBook() {
     markPageRendered();
   }
 
-  if (currentSpineIndex != lastSavedSpineIndex || section->currentPage != lastSavedPage ||
-      section->pageCount != lastSavedPageCount) {
-    if (saveProgress(currentSpineIndex, section->currentPage, section->estimatedTotalPages())) {
-      lastSavedSpineIndex = currentSpineIndex;
-      lastSavedPage = section->currentPage;
-      lastSavedPageCount = section->estimatedTotalPages();
-    }
-  }
-  bookFooter.persist();
+  progressWrite.noteShown(
+      {currentSpineIndex, section->currentPage, section->estimatedTotalPages(), currentPageVisibleOffset},
+      section->pageCount);
+  pageWritesPending = true;
 
   showPendingSyncSaveError();
 
@@ -2239,10 +2243,36 @@ bool EpubReaderActivity::saveProgress(int spineIndex, int currentPage, int pageC
                  ? currentPageVisibleOffset
                  : section->getVisibleTextOffsetForPage(static_cast<uint16_t>(currentPage));
   }
-  if (!EpubReaderUtils::saveProgress(*epub, spineIndex, currentPage, pageCount, offset)) return false;
+  if (!writeProgress({spineIndex, currentPage, pageCount, offset})) return false;
+  progressWrite.supersede();
+  return true;
+}
+
+bool EpubReaderActivity::writeProgress(const ProgressRecord& record) {
+  if (!EpubReaderUtils::saveProgress(*epub, record.spine, record.page, record.pageCount, record.visibleOffset)) {
+    return false;
+  }
   // Kept until removed, so a failed removal is tried again on the next save.
   if (clearFb2PositionOnSave && epub->clearFb2Position()) clearFb2PositionOnSave = false;
   return true;
+}
+
+void EpubReaderActivity::flushProgress() {
+  pageWritesPending = false;
+  if (!epub) return;
+  progressWrite.flush([this](const ProgressRecord& record) { return writeProgress(record); });
+  bookFooter.persist();
+}
+
+// Both run with the render lock held.
+void EpubReaderActivity::onExit() {
+  flushProgress();
+  ReaderActivity::onExit();
+}
+
+void EpubReaderActivity::prepareForSleep() {
+  flushProgress();
+  ReaderActivity::prepareForSleep();
 }
 
 void EpubReaderActivity::rememberCurrentContentOffset() {

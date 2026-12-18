@@ -1,0 +1,46 @@
+#pragma once
+
+#include <cstdint>
+#include <optional>
+
+// A reading position as progress.bin stores it.
+struct ProgressRecord {
+  int spine = 0;
+  int page = 0;
+  int pageCount = 0;
+  std::optional<uint32_t> visibleOffset;
+};
+
+// The position of the page last drawn, written once the page is on the panel: in the next loop frame
+// with no input to act on, and on exit and sleep. Pages drawn before that write only replace it.
+class DeferredProgress {
+ public:
+  // After a page is drawn. shownPageCount is the chapter's laid-out page count; it is compared with
+  // the count last written (an estimate while the chapter builds), so a building chapter is written
+  // again on every page, as before the write was deferred.
+  void noteShown(const ProgressRecord& record, const int shownPageCount) {
+    if (record.spine == savedSpine && record.page == savedPage && shownPageCount == savedPageCount) return;
+    pending = record;
+  }
+
+  // write(record) returns false on failure; a failed position is not retried until the next page is drawn.
+  template <typename Write>
+  void flush(Write&& write) {
+    if (!pending) return;
+    const ProgressRecord record = *pending;
+    pending.reset();
+    if (!write(record)) return;
+    savedSpine = record.spine;
+    savedPage = record.page;
+    savedPageCount = record.pageCount;
+  }
+
+  // The current position was written directly; the pending one is older.
+  void supersede() { pending.reset(); }
+
+ private:
+  std::optional<ProgressRecord> pending;
+  int savedSpine = -1;
+  int savedPage = -1;
+  int savedPageCount = -1;
+};
