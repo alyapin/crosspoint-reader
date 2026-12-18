@@ -44,6 +44,6 @@ class SetkaListActivity : public UiListActivity {
   int rowsPerPage() const;
   int rowHeight() const;
 
-  setka::RefreshCadence cadence;  // render task only
+  setka::ScreenCadence cadence;  // render task only
   std::atomic<bool> entryRefresh{true};
 };

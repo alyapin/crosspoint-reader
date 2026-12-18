@@ -12,6 +12,7 @@
 #include "ReaderSession.h"
 #include "activities/Activity.h"
 #include "stats/ReadingTracker.h"
+#include "util/BookProgress.h"
 
 // Frontlight brightness by a vertical drag along the right edge of the page.
 #define CROSSPOINT_BRIGHTNESS_SWIPE (FREEINK_CAP_TOUCH && FREEINK_CAP_FRONTLIGHT)
@@ -58,6 +59,8 @@ class ReaderActivity : public Activity {
   uint32_t statsWriteFailedMs = 0;
   std::atomic<bool> pageRendered{false};
   bool bookRemembered = false;
+  // RecentBooksStore::filesEpoch() when the book was loaded; a later one means its cache was cleared.
+  uint32_t filesEpochAtLoad = 0;
   void markPageRendered() { pageRendered.store(true, std::memory_order_release); }
   // The state file at once, so a wake lands in the book; recents, reading statistics and the open
   // event one step per quiet frame later, since after a wake the reader presses at once.
@@ -75,6 +78,8 @@ class ReaderActivity : public Activity {
   virtual std::string getBookTitle() const = 0;
   virtual std::string getBookAuthor() const { return ""; }
   virtual std::string getBookThumbBmpPath() const { return ""; }
+  // The saved position read back with the book this reader has open; false without one.
+  virtual bool readSavedPosition(BookPosition& position) const = 0;
   // Whole-book progress for the reader.exit plugin event, reusing the
   // per-reader ScreenshotInfo implementations.
   //

@@ -23,6 +23,7 @@ class SetkaHomeActivity final : public Activity, private UiAppHost {
   SetkaHomeActivity(GfxRenderer& renderer, MappedInputManager& mappedInput)
       : Activity("Home", renderer, mappedInput), UiAppHost(renderer) {}
   void onEnter() override;
+  void onExit() override;
   void loop() override;
   // Back resumes the book here, so an edge swipe stays a plain swipe.
   bool claimsSwipe(int, int, int, int) override { return true; }
@@ -41,6 +42,7 @@ class SetkaHomeActivity final : public Activity, private UiAppHost {
     // 1-bit image aliases badly. Both are set by the layout pass.
     int thumbHeight = 0;
     std::string thumbPath;
+    bool coverDrawn = false;  // from the thumb, in the last paint
   };
 
   static void screenFn(UiScreen& screen, void* user);
@@ -74,8 +76,9 @@ class SetkaHomeActivity final : public Activity, private UiAppHost {
   std::atomic<int> focus{0};
   // Reset by onEnter, then render task only.
   bool entryRefresh = true;
+  bool cleanRefresh = false;
   bool thumbsChecked = false;
-  setka::RefreshCadence cadence;
+  setka::ScreenCadence cadence;
   HalFile coverFile;
   Bitmap coverBitmap{coverFile};
 };

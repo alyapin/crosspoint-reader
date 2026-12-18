@@ -4,6 +4,7 @@
 #include <FreeInkUIIcon.h>
 #include <FsHelpers.h>
 #include <GfxRenderer.h>
+#include <HalMemory.h>
 #include <I18n.h>
 #include <LibraryText.h>
 #include <Logging.h>
@@ -69,15 +70,16 @@ StrId bookCountFormat(const int count) {
   return StrId::STR_BOOK_COUNT_MANY;
 }
 
-// One parser at a time, off the task stack.
-bool generateThumb(RecentBook& book, const int height) {
+// One parser at a time, off the task stack. The thumb for otherHeight comes
+// along, so a book that moves to or from the current place finds its own ready.
+bool generateThumb(RecentBook& book, const int height, const int otherHeight) {
   if (FsHelpers::hasReflowableBookExtension(book.path)) {
     auto epub = makeUniqueNoThrow<Epub>(book.path, "/.crosspoint");
     if (!epub) {
       LOG_ERR("HOME", "OOM: cover EPUB");
       return false;
     }
-    if (!epub->generateThumbBmpFromSource(height)) return false;
+    if (!epub->generateThumbBmpFromSource(height, otherHeight)) return false;
     book.coverBmpPath = epub->getThumbBmpPath();
     return true;
   }
@@ -88,11 +90,84 @@ bool generateThumb(RecentBook& book, const int height) {
       return false;
     }
     if (!xtc->load() || !xtc->generateThumbBmp(height)) return false;
+    xtc->generateThumbBmp(otherHeight);
     book.coverBmpPath = xtc->getThumbBmpPath();
     return true;
   }
   return false;
 }
+
+// A cover snapshot at its tallest, with a padding byte at both ends of each row.
+constexpr size_t snapshotBytes(const int height) { return size_t(height * 2 / 3) * (height / 8 + 2); }
+
+// The covers as last drawn into the frame buffer, so a repaint copies them back
+// instead of reading the thumbs again. Kept across visits in PSRAM; without it
+// for one visit only, as three covers (about 10.6 KB) are too much to hold in
+// the heap while a book is open. Portrait only: there a snapshot's byte padding
+// runs along the cover's height, into the empty space above and below it, so
+// the copy back is pixel exact.
+class CoverSnapshots {
+ public:
+  void acquire() {
+#if BOARD_HAS_PSRAM
+    if (!buffer) buffer = HalMemory::allocatePsram(kBytes);
+#else
+    buffer = makeUniqueNoThrow<uint8_t[]>(kBytes);
+#endif
+  }
+  void release() {
+#if !BOARD_HAS_PSRAM
+    buffer.reset();
+    entries.fill({});
+#endif
+  }
+  bool restore(const GfxRenderer& renderer, const int slot, const std::string& path, const Rect& rect) const {
+    const Entry& entry = entries[slot];
+    return buffer && entry.valid && entry.path == path && entry.x == rect.x && entry.y == rect.y &&
+           entry.width == rect.width && entry.height == rect.height && entry.orientation == renderer.getOrientation() &&
+           entry.epoch == RecentBooksStore::filesEpoch() &&
+           renderer.copyBufferToRegion(rect.x, rect.y, rect.width, rect.height, buffer.get() + offset(slot),
+                                       capacity(slot));
+  }
+  void store(const GfxRenderer& renderer, const int slot, const std::string& path, const Rect& rect) {
+    Entry& entry = entries[slot];
+    entry.valid = false;
+    const GfxRenderer::Orientation orientation = renderer.getOrientation();
+    if (!buffer ||
+        (orientation != GfxRenderer::Orientation::Portrait &&
+         orientation != GfxRenderer::Orientation::PortraitInverted) ||
+        !renderer.copyRegionToBuffer(rect.x, rect.y, rect.width, rect.height, buffer.get() + offset(slot),
+                                     capacity(slot))) {
+      return;
+    }
+    entry = Entry{path, rect.x, rect.y, rect.width, rect.height, orientation, RecentBooksStore::filesEpoch(), true};
+  }
+
+ private:
+  static constexpr size_t kCurrentBytes = snapshotBytes(kCurrentCoverHeight);
+  static constexpr size_t kOtherBytes = snapshotBytes(kCurrentCoverHeight * kOtherCoverPercent / 100);
+  static constexpr size_t kBytes = kCurrentBytes + 2 * kOtherBytes;
+  static size_t offset(const int slot) { return slot == 0 ? 0 : kCurrentBytes + (slot - 1) * kOtherBytes; }
+  static size_t capacity(const int slot) { return slot == 0 ? kCurrentBytes : kOtherBytes; }
+
+  struct Entry {
+    std::string path;
+    int x = 0;
+    int y = 0;
+    int width = 0;
+    int height = 0;
+    GfxRenderer::Orientation orientation = GfxRenderer::Orientation::Portrait;
+    uint32_t epoch = 0;
+    bool valid = false;
+  };
+  std::array<Entry, 3> entries{};
+#if BOARD_HAS_PSRAM
+  HalMemory::PsramBuffer buffer;
+#else
+  std::unique_ptr<uint8_t[]> buffer;
+#endif
+};
+CoverSnapshots coverSnapshots;
 
 // The tab last opened with Confirm, for this boot; -1 = the books.
 int rememberedTab = -1;
@@ -106,6 +181,7 @@ void SetkaHomeActivity::onEnter() {
   // out until the state below is in place (same as LibraryListActivity).
   RenderLock lock(*this);
   Activity::onEnter();
+  coverSnapshots.acquire();
   loadBooks();
   if (rememberedTab >= 0 && (slotCount > 0 ? slots[0].book.path : std::string()) != rememberedNewest) {
     rememberedTab = -1;
@@ -121,18 +197,32 @@ void SetkaHomeActivity::onEnter() {
   requestUpdate();
 }
 
+void SetkaHomeActivity::onExit() {
+  Activity::onExit();
+  coverSnapshots.release();
+}
+
+// The card is read only for what changed since the last visit: the store keeps
+// each book's presence and position until a book file or cache changes, and the
+// reader leaves the position of the book it closes.
 void SetkaHomeActivity::loadBooks() {
   slotCount = 0;
   readingCount = 0;
+  const uint32_t epoch = RecentBooksStore::filesEpoch();
   for (const RecentBook& book : RECENT_BOOKS.getBooks()) {
-    if (RecentBooksStore::isMissing(book)) continue;
+    const bool covered = slotCount < kMaxCovers;
+    if (!book.cache.refresh(
+            epoch, covered, [&] { return !RecentBooksStore::isMissing(book); },
+            [&] { return loadBookPosition(book.path); })) {
+      continue;
+    }
     ++readingCount;
-    if (slotCount < kMaxCovers) slots[slotCount++] = Slot{book};
+    if (covered) slots[slotCount++] = Slot{book};
   }
   for (int i = 0; i < slotCount; ++i) {
     Slot& slot = slots[i];
     if (slot.book.title.empty()) slot.book.title = slot.book.path.substr(slot.book.path.find_last_of('/') + 1);
-    slot.position = loadBookPosition(slot.book.path);
+    slot.position = slot.book.cache.position;
     if (slot.position.percent >= 0) snprintf(slot.percentText, sizeof(slot.percentText), "%d%%", slot.position.percent);
   }
   currentSubtitle.clear();
@@ -235,14 +325,15 @@ void SetkaHomeActivity::render(RenderLock&&) {
   const auto labels =
       mappedInput.mapLabels(slotCount > 0 ? tr(STR_RESUME) : "", tr(STR_SELECT), tr(STR_DIR_LEFT), tr(STR_DIR_RIGHT));
   GUI.drawButtonHints(renderer, labels.btn1, labels.btn2, labels.btn3, labels.btn4);
-  renderer.displayBuffer(entryRefresh ? cadence.entry() : cadence.update());
+  renderer.displayBuffer(cleanRefresh ? cadence.half() : entryRefresh ? cadence.entry() : cadence.update());
   entryRefresh = false;
+  cleanRefresh = false;
   // The layout pass above set each thumb's height; make the missing ones and
   // repaint once with them, HALF so the placeholders do not ghost through.
   if (!thumbsChecked) {
     thumbsChecked = true;
     if (generateMissingThumbs()) {
-      entryRefresh = true;
+      cleanRefresh = true;
       requestUpdate();
     }
   }
@@ -250,10 +341,17 @@ void SetkaHomeActivity::render(RenderLock&&) {
 
 bool SetkaHomeActivity::generateMissingThumbs() {
   bool generated = false;
+  const int currentHeight = slots[0].thumbHeight;
+  const int otherHeight = currentHeight * kOtherCoverPercent / 100;
   for (int i = 0; i < slotCount; ++i) {
     Slot& slot = slots[i];
-    if (slot.thumbHeight <= 0 || (!slot.thumbPath.empty() && Storage.exists(slot.thumbPath.c_str()))) continue;
-    if (!generateThumb(slot.book, slot.thumbHeight)) continue;
+    if (slot.thumbHeight <= 0 || slot.coverDrawn ||
+        (!slot.thumbPath.empty() && Storage.exists(slot.thumbPath.c_str()))) {
+      continue;
+    }
+    if (!generateThumb(slot.book, slot.thumbHeight, slot.thumbHeight == currentHeight ? otherHeight : currentHeight)) {
+      continue;
+    }
     slot.thumbPath = UITheme::getCoverThumbPath(slot.book.coverBmpPath, slot.thumbHeight);
     generated = true;
   }
@@ -424,11 +522,15 @@ void SetkaHomeActivity::drawTabs(UiScreen& screen, const int top, const int bott
 }
 
 void SetkaHomeActivity::drawCover(Slot& slot, const int x, const int y, const int width, const int height) {
+  const int index = static_cast<int>(&slot - slots.data());
+  const Rect rect{x, y, width, height};
+  slot.coverDrawn = coverSnapshots.restore(renderer, index, slot.thumbPath, rect);
+  if (slot.coverDrawn) return;
   bool drawn = false;
   if (!slot.thumbPath.empty() && Storage.exists(slot.thumbPath.c_str()) &&
       Storage.openFileForRead("HOME", slot.thumbPath, coverFile)) {
     if (coverBitmap.parseHeaders() == BmpReaderError::Ok && coverBitmap.getWidth() > 0 && coverBitmap.getHeight() > 0) {
-      drawn = GUI.drawCoverThumbFill(renderer, coverBitmap, Rect{x, y, width, height}, 0);
+      drawn = GUI.drawCoverThumbFill(renderer, coverBitmap, rect, 0);
     }
     coverFile.close();
   }
@@ -448,4 +550,6 @@ void SetkaHomeActivity::drawCover(Slot& slot, const int x, const int y, const in
     }
   }
   renderer.drawRect(x, y, width, height);
+  if (drawn) coverSnapshots.store(renderer, index, slot.thumbPath, rect);
+  slot.coverDrawn = drawn;
 }

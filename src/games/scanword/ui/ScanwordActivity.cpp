@@ -792,6 +792,7 @@ void ScanwordActivity::cellOrigin(const uint16_t cell, int& x, int& y) const {
 // --- render task ------------------------------------------------------------------
 
 void ScanwordActivity::render(RenderLock&&) {
+  setka::noteHeavyResidue();
   renderer.clearScreen();
   if (view == View::Board) {
     HeaderBackTapTarget::clear();  // the board has its own "‹ Выйти"

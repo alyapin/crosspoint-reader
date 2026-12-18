@@ -1421,6 +1421,7 @@ void EpubReaderActivity::onReaderMenuConfirm(EpubReaderMenuActivity::MenuAction 
           const uint8_t fb2Version = fb2 ? epub->fb2ArchiveVersion() : 0;
           section.reset();
           if (!epub->clearCache()) LOG_ERR("ERS", "Cache clear incomplete");
+          RecentBooksStore::noteFilesChanged();
           epub->setupCacheDir();
           if (!saveProgress(backupSpine, backupPage, backupPageCount)) {
             LOG_ERR("ERS", "Failed to save progress before cache clear");
@@ -3626,6 +3627,12 @@ void EpubReaderActivity::updateBookmarkFlag() {
   currentPageBookmarked = std::any_of(cachedBookmarks.begin(), cachedBookmarks.end(), [&](const BookmarkEntry& b) {
     return bookmarkMatchesProgress(b, currentSpineIndex, section->currentPage, pageCount, pageRange);
   });
+}
+
+bool EpubReaderActivity::readSavedPosition(BookPosition& position) const {
+  if (!epub) return false;
+  position = loadBookPosition(*epub);
+  return !position.unreadable;
 }
 
 ScreenshotInfo EpubReaderActivity::getScreenshotInfo() const {

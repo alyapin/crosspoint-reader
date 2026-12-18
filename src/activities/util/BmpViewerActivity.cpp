@@ -15,6 +15,7 @@
 #include "CrossPointSettings.h"
 #include "activities/util/ConfirmationActivity.h"
 #include "components/UITheme.h"
+#include "components/setka/RefreshBudget.h"
 #include "fontIds.h"
 
 namespace {
@@ -161,6 +162,7 @@ bool BmpViewerActivity::renderImage() {
 
 void BmpViewerActivity::onEnter() {
   Activity::onEnter();
+  setka::noteHeavyResidue();
 
   if (siblingImages.empty() && !filePath.empty()) {
     loadSiblingImages();
