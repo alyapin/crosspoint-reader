@@ -319,14 +319,34 @@ void TextBlock::render(const GfxRenderer& renderer, const int sectionFontId, con
   // not once per word.
   const int rubyShift = getRubyShift(ascender);
 
+  // Grayscale band pass: skip words whose ink starts past the band. A word's ink never starts more than the
+  // font's reach left of its x, so only words right of the band are skipped, and only where the reach is
+  // proven. Only x is bounded (y spans the screen), so this acts where bands cross the line (portrait).
+  // Ruby can overhang its base and a decorated word extends a shared line, so those always draw.
+  const bool cullWords = !scanning && !blockHasRuby && renderer.isStripActive();
+  int reachFontId = -1;
+  int reach = -1;
+  const int screenRight = renderer.getScreenWidth() - 1;
+  const int screenBottom = renderer.getScreenHeight() - 1;
+
   for (uint16_t i = 0; i < numWords; i++) {
+    const int wordFont = wordFontData ? renderFontId(renderer, wordFontId(i, sectionFontId), sectionFontId) : fontId;
+    if (cullWords && !EpdFontFamily::hasTextDecoration(wordStyle(i))) {
+      if (wordFont != reachFontId) {
+        reachFontId = wordFont;
+        reach = renderer.textInkLeftReach(wordFont, tracking);
+      }
+      if (reach >= 0 && !renderer.glyphIntersectsStrip(x + xposArr[i] - reach, 0, screenRight, screenBottom)) {
+        flushDecorations();
+        continue;
+      }
+    }
     const char* word = wordText(i);
     const int wordX = xposArr[i] + x;
     const EpdFontFamily::Style currentStyle = wordStyle(i);
     const auto baseDir =
         static_cast<BidiUtils::BidiBaseDir>(BidiUtils::detectParagraphLevel(word, blockStyle.isRtl ? 1 : 0));
     const uint8_t boundary = focusBoundary(i);
-    const int wordFont = wordFontData ? renderFontId(renderer, wordFontId(i, sectionFontId), sectionFontId) : fontId;
     const int wordAscender = wordFont == fontId && !wordFontData ? ascender : renderer.getFontAscenderSize(wordFont);
 
     // SUP/SUB shift the baseline passed to drawText; the glyph is also scaled 50% inside

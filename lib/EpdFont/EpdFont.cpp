@@ -290,3 +290,38 @@ const EpdGlyph* EpdFont::getGlyphMetrics(const uint32_t cp, EpdGlyph& solidFallb
                    0};
   return &solidFallback;
 }
+
+// drawText steps the pen by toPixel(advance + kern) + tracking. If no kerned step can go negative (checked at
+// the halved SUP/SUB advance, the smallest it uses), the pen never moves left of the start. A glyph then starts
+// at >= its left bearing (scaled glyphs shrink it towards 0), and a combining mark, anchored inside or at an
+// edge of its base, at >= the base's left minus the mark's width.
+int EpdFont::inkLeftReach() const {
+  if (data->glyphMissHandler || data->coverageHandler || data->vectorBitmapHandler || data->kernHandler ||
+      data->kernMatrix || data->kernLeftClasses || data->intervalCount == 0) {
+    return -1;
+  }
+  int minLeft = 0;
+  int maxWidth = 0;
+  for (uint32_t i = 0; i < data->intervalCount; i++) {
+    const EpdUnicodeInterval& interval = data->intervals[i];
+    for (uint32_t g = interval.offset; g <= interval.offset + (interval.last - interval.first); g++) {
+      minLeft = std::min<int>(minLeft, data->glyph[g].left);
+      maxWidth = std::max<int>(maxWidth, data->glyph[g].width);
+    }
+  }
+  if (data->kernRowOffsets && data->kernLeftCodepoints) {
+    for (uint16_t e = 0; e < data->kernLeftEntryCount; e++) {
+      const uint8_t lc = data->kernLeftClassIds[e];
+      if (lc == 0) continue;
+      int minKern = 0;
+      for (uint16_t k = data->kernRowOffsets[lc - 1]; k < data->kernRowOffsets[lc]; k++) {
+        minKern = std::min<int>(minKern, data->kernSparseValues[k]);
+      }
+      EpdGlyph solidFallback;
+      const EpdGlyph* glyph = getGlyphMetrics(data->kernLeftCodepoints[e], solidFallback);
+      const int32_t halfAdvance = glyph ? (glyph->advanceX + 1) / 2 : 0;
+      if (fp4::toPixel(halfAdvance + minKern) < 0) return -1;
+    }
+  }
+  return maxWidth - minLeft;
+}

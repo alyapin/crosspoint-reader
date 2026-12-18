@@ -11,6 +11,7 @@
 #include <HalDisplay.h>
 #include <HalFrontlight.h>
 #include <HalGPIO.h>
+#include <HalMemory.h>
 #include <HalPowerManager.h>
 #include <HalStorage.h>
 #include <I18n.h>
@@ -2464,23 +2465,36 @@ void EpubReaderActivity::renderContents(std::unique_ptr<Page> page, const int or
 
     auto renderPlaneToBuffer = [&](const bool lsbPlane, uint8_t* buf) {
       renderer.setRenderMode(lsbPlane ? GfxRenderer::GRAYSCALE_LSB : GfxRenderer::GRAYSCALE_MSB);
-      for (int y = 0; y < gh; y += STRIP_ROWS) {
-        const int rows = (gh - y < STRIP_ROWS) ? (gh - y) : STRIP_ROWS;
-        renderer.beginStripTarget(buf + static_cast<size_t>(y) * gwBytes, y, rows);
-        renderer.clearScreen(0x00);
-        renderGrayscalePass();
-        renderer.endStripTarget();
-      }
+      renderer.beginStripTarget(buf, 0, gh);
+      renderer.clearScreen(0x00);
+      renderGrayscalePass();
+      renderer.endStripTarget();
     };
 
-    constexpr size_t PLANE_BUF_HEADROOM = 60000;
-    constexpr size_t PLANE_BUF_MAX_ALLOC_RESERVE = 16 * 1024;
-    const auto planeBufFits = [planeBytes] {
-      return ESP.getFreeHeap() >= planeBytes + PLANE_BUF_HEADROOM &&
-             ESP.getMaxAllocHeap() >= planeBytes + PLANE_BUF_MAX_ALLOC_RESERVE;
+    struct PlaneBuf {
+      HalMemory::PsramBuffer psram;
+      std::unique_ptr<uint8_t[]> internal;
+      uint8_t* get() const { return psram ? psram.get() : internal.get(); }
+      explicit operator bool() const { return get() != nullptr; }
     };
-    auto lsbPlaneBuf = (overlapRefresh && planeBufFits()) ? makeUniqueNoThrow<uint8_t[]>(planeBytes) : nullptr;
-    auto msbPlaneBuf = (lsbPlaneBuf && planeBufFits()) ? makeUniqueNoThrow<uint8_t[]>(planeBytes) : nullptr;
+    const auto allocPlaneBuf = [planeBytes] {
+      PlaneBuf buf;
+#if BOARD_HAS_PSRAM
+      // PSRAM only: an internal fallback would take ~48 KB from BLE and later renders. Null means strips.
+      buf.psram = HalMemory::allocatePsram(planeBytes);
+#else
+      constexpr size_t PLANE_BUF_HEADROOM = 60000;
+      constexpr size_t PLANE_BUF_MAX_ALLOC_RESERVE = 16 * 1024;
+      const auto heap = HalMemory::getInternalHeap();
+      if (heap.freeBytes >= planeBytes + PLANE_BUF_HEADROOM &&
+          heap.largestBlockBytes >= planeBytes + PLANE_BUF_MAX_ALLOC_RESERVE) {
+        buf.internal = makeUniqueNoThrow<uint8_t[]>(planeBytes);
+      }
+#endif
+      return buf;
+    };
+    auto lsbPlaneBuf = overlapRefresh ? allocPlaneBuf() : PlaneBuf{};
+    auto msbPlaneBuf = lsbPlaneBuf ? allocPlaneBuf() : PlaneBuf{};
 
     if (lsbPlaneBuf) {
       renderPlaneToBuffer(true, lsbPlaneBuf.get());

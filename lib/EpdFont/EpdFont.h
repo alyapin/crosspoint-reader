@@ -36,4 +36,9 @@ class EpdFont {
   /// as many following codepoints from text as possible. Returns the
   /// (possibly substituted) codepoint; advances text past consumed chars.
   uint32_t applyLigatures(uint32_t cp, const char*& text) const;
+
+  /// How far left of its start x a string drawn in this face can put ink, given non-negative tracking.
+  /// -1 when not provable: glyphs come from SD/TTF handlers, or a kerned step at the halved SUP/SUB
+  /// advance can move the pen left. Walks every glyph: callers cache it.
+  int inkLeftReach() const;
 };

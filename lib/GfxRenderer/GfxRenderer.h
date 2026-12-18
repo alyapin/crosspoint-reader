@@ -94,6 +94,10 @@ class GfxRenderer {
   mutable int _stripY0 = 0;
   mutable int _stripRows = 0;
   mutable bool _stripActive = false;
+  // EpdFont::inkLeftReach() per built-in face, filled on first use; fixed so the gray pass never allocates.
+  // The 16 reader faces fit; faces past it are recomputed on each call.
+  mutable std::array<std::pair<const EpdFontData*, int>, 24> inkLeftReachCache_{};
+  mutable uint8_t inkLeftReachCached_ = 0;
   mutable int clipLeft_ = 0;
   mutable int clipTop_ = 0;
   mutable int clipRight_ = 32767;
@@ -282,6 +286,7 @@ class GfxRenderer {
   // grayscale planes band-by-band without a full second buffer.
   void beginStripTarget(uint8_t* scratch, int stripY0, int stripRows) const;
   void endStripTarget() const;
+  bool isStripActive() const { return _stripActive; }
 
   // Band culling for tiled grayscale. Takes a glyph bounding box in logical
   // screen coords and returns false only when a strip is active AND the box's
@@ -289,6 +294,9 @@ class GfxRenderer {
   // skip an expensive bitmap decode. Returns true when no strip is active.
   // Corners are rotated to physical, so it is orientation-aware.
   bool glyphIntersectsStrip(int x0, int y0, int x1, int y1) const;
+  // How far left of x drawText(fontId, x, ...) can put ink, over every style and fallback face it may use;
+  // -1 when not provable (SD or TTF faces, negative tracking). See EpdFont::inkLeftReach().
+  int textInkLeftReach(int fontId, int8_t tracking) const;
 
   // Active pixel-write target for raw writers (DirectPixelWriter) that bypass
   // drawPixel for speed. When a strip target is active these return the band
