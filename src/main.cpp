@@ -1259,14 +1259,12 @@ void loop() {
 
   // A stale library index is rebuilt while Home sits idle, so the next Library
   // entry skips its blocking rebuild. The build stops when a button contact
-  // closes, which only the Xteink ADC ladder reports for every button. Not on
-  // touch boards: a tap cannot be read without the input poll, so one landing
-  // during the build would be lost.
+  // closes. Only on the X3/X4: rawInputActive() sees every button of their ADC
+  // ladder, while elsewhere a press or a tap during the build would be lost.
   static IdleIndexBuild idleIndexBuild;
-  if (idleIndexBuild.due(millis(), lastActivityTime,
-                         !gpio.hasTouch() &&
-                             BoardConfig::ACTIVE.inputStyle == BoardConfig::InputStyle::XteinkAdcLadder &&
-                             WiFi.getMode() == WIFI_MODE_NULL && activityManager.isForegroundHomeShown())) {
+  if (idleIndexBuild.due(
+          millis(), lastActivityTime,
+          gpio.isXteinkDevice() && WiFi.getMode() == WIFI_MODE_NULL && activityManager.isForegroundHomeShown())) {
     RenderLock lock(RenderLock::Mode::Try);
     if (lock.ownsLock() && !activityManager.isRenderQueued()) {
       idleIndexBuild.record(lastActivityTime, rebuildStaleLibraryIndex());
