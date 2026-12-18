@@ -1,5 +1,6 @@
-add_executable(WordInkSpanTest
-  WordInkSpanTest.cpp
+add_executable(InkLeftReachTest
+  InkLeftReachTest.cpp
+  ${REPO_ROOT}/lib/EpdFont/EpdFont.cpp
   ${REPO_ROOT}/lib/Epub/Epub/blocks/TextBlock.cpp
   ${REPO_ROOT}/lib/Epub/Epub/CjkBreaks.cpp
   ${REPO_ROOT}/lib/Epub/Epub/hyphenation/HyphenationCommon.cpp
@@ -8,7 +9,7 @@ add_executable(WordInkSpanTest
   ${REPO_ROOT}/lib/Utf8/Utf8.cpp
 )
 
-target_include_directories(WordInkSpanTest PRIVATE
+target_include_directories(InkLeftReachTest PRIVATE
   ${REPO_ROOT}/test/chapter_html_slim_parser/stubs
   ${REPO_ROOT}/lib
   ${REPO_ROOT}/lib/Epub
@@ -21,9 +22,9 @@ target_include_directories(WordInkSpanTest PRIVATE
   ${REPO_ROOT}/lib/FsHelpers
 )
 
-target_link_libraries(WordInkSpanTest PRIVATE
+target_link_libraries(InkLeftReachTest PRIVATE
   crosspoint_test_common
   GTest::gtest_main
 )
 
-gtest_discover_tests(WordInkSpanTest)
+gtest_discover_tests(InkLeftReachTest)

@@ -1778,6 +1778,30 @@ bool GfxRenderer::glyphIntersectsStrip(int x0, int y0, int x1, int y1) const {
   return !(maxY < _stripY0 || minY >= _stripY0 + _stripRows);
 }
 
+int GfxRenderer::textInkLeftReach(const int fontId, const int8_t tracking) const {
+  if (tracking < 0) return -1;
+  int candidates[] = {fontId, fontId, fontId};
+  if (const auto it = builtinFallbackFontMap_.find(fontId); it != builtinFallbackFontMap_.end()) {
+    candidates[1] = it->second;
+  }
+  if (const auto it = fallbackFontMap_.find(fontId); it != fallbackFontMap_.end()) candidates[2] = it->second;
+  int reach = 0;
+  for (const int id : candidates) {
+    const auto fontIt = fontMap.find(id);
+    if (fontIt == fontMap.end() || sdCardFonts_.count(id) != 0 || ttfFonts_.count(id) != 0) return -1;
+    for (uint8_t style = EpdFontFamily::REGULAR; style <= EpdFontFamily::BOLD_ITALIC; style++) {
+      const EpdFontData* data = fontIt->second.getData(static_cast<EpdFontFamily::Style>(style));
+      const auto cached = std::find_if(inkLeftReachCache_.begin(), inkLeftReachCache_.end(),
+                                       [data](const auto& entry) { return entry.first == data; });
+      const int faceReach = cached != inkLeftReachCache_.end() ? cached->second : EpdFont(data).inkLeftReach();
+      if (cached == inkLeftReachCache_.end()) inkLeftReachCache_.emplace_back(data, faceReach);
+      if (faceReach < 0) return -1;
+      reach = std::max(reach, faceReach);
+    }
+  }
+  return reach;
+}
+
 void GfxRenderer::invertScreen() const {
   for (uint32_t i = 0; i < frameBufferSize; i++) {
     frameBuffer[i] = ~frameBuffer[i];

@@ -94,6 +94,8 @@ class GfxRenderer {
   mutable int _stripY0 = 0;
   mutable int _stripRows = 0;
   mutable bool _stripActive = false;
+  // EpdFont::inkLeftReach() per built-in face, filled on first use.
+  mutable std::vector<std::pair<const EpdFontData*, int>> inkLeftReachCache_;
   mutable int clipLeft_ = 0;
   mutable int clipTop_ = 0;
   mutable int clipRight_ = 32767;
@@ -290,6 +292,9 @@ class GfxRenderer {
   // skip an expensive bitmap decode. Returns true when no strip is active.
   // Corners are rotated to physical, so it is orientation-aware.
   bool glyphIntersectsStrip(int x0, int y0, int x1, int y1) const;
+  // How far left of x drawText(fontId, x, ...) can put ink, over every style and fallback face it may use;
+  // -1 when not provable (SD or TTF faces, negative tracking). See EpdFont::inkLeftReach().
+  int textInkLeftReach(int fontId, int8_t tracking) const;
 
   // Active pixel-write target for raw writers (DirectPixelWriter) that bypass
   // drawPixel for speed. When a strip target is active these return the band

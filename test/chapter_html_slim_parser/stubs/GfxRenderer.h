@@ -61,10 +61,12 @@ class GfxRenderer {
   bool stripActive = false;
   int bandLeft = 0;
   int bandRight = 0;
+  int inkLeftReach = -1;
   bool isStripActive() const { return stripActive; }
   bool glyphIntersectsStrip(int x0, int, int x1, int) const {
     return !stripActive || (x1 >= bandLeft && x0 <= bandRight);
   }
+  int textInkLeftReach(int, int8_t) const { return inkLeftReach; }
   int getTextWidth(int font, const char* text, EpdFontFamily::Style style,
                    BidiUtils::BidiBaseDir = BidiUtils::BidiBaseDir::AUTO) const {
     return getTextAdvanceX(font, text, style);
