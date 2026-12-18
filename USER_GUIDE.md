@@ -172,7 +172,7 @@ On a button-only device:
 
 On a touch device, tap tabs, books, and the Search icon directly. Tap an active indexed tab again to reverse its sort direction. Swipe to scroll. Long-press a book in the Recent view to remove it from the list. Long-press a book in a Title or Author view to collapse to the group list, then tap a group to expand it. The **Added** view is not grouped; tapping or long-pressing a book opens it.
 
-The index is created automatically the first time the Library is opened. To pick up later file changes or updated metadata, use **Settings → System → Rebuild library index**. The **Use book metadata** setting controls whether the index reads titles and authors stored inside books.
+The index is created automatically the first time the Library is opened. To pick up later file changes or updated metadata, use **Settings → System → Rebuild library index**. On the X4 and X3, an index that is out of date is rebuilt while the Home screen sits idle; any button press stops it, and the Library finishes the job when you open it. The **Use book metadata** setting controls whether the index reads titles and authors stored inside books.
 
 ### 3.5 File Transfer Screen
 
@@ -797,6 +797,8 @@ If an issue or crash is encountered while using Crosspoint, feel free to raise a
 
 **Crash reports on SD card:** After a crash, CrossPoint automatically saves a crash report to the SD card (no USB connection needed). Check the root of the SD card for a crash log file and include it with any bug report.
 
+**Page-turn timings:** To log how long pages take, create an empty file `perf.on` in the `.crosspoint` folder on the SD card. From the next book you open, each page turn, book opening and wake from sleep adds a line to `.crosspoint/perf.csv`: the time from the button press to the page being on screen, split into stages, plus the refresh mode and CPU speed. Lines are written while the book is idle, when you leave it and before sleep. At 256 KB the file is renamed to `perf.old.csv` and a new one starts. Delete `perf.on` to stop.
+
 **Serial monitor logs:** For more detailed debugging, connect the device to a computer and run the custom debugging monitor script (requires Python 3 with `pyserial`, `colorama`, and `matplotlib`; install via `pip3 install pyserial colorama matplotlib`):
 
 ```
@@ -934,3 +936,7 @@ The reader footer shows the page number in the whole book and the reading time l
 - A family marked **Update** has a newer version; selecting it downloads that version. **Download All** and **Update All** act on the whole list shown.
 
 Installed families appear in **Settings → Reader → Text Settings → Reader Font Family**.
+
+### 8.9 Screen Refresh
+
+Sova screens (Home, its Library tabs and shelves, Statistics, More and the game lists) change with a fast refresh. To clear ghosting, a full clean refresh comes every sixth screen change, after 20 updates on one screen, and on the first screen after a book page, a picture, a game or the sleep screen.

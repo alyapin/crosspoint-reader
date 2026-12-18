@@ -132,6 +132,17 @@ Under More → Games, with touch on the X4 Pro and buttons on the X4, saved to t
 
 - Setka, a 1-bit UI style for the screens the fork adds, drawn in Unbounded on both devices. The rules are in [.claude/skills/ui-style/SKILL.md](./.claude/skills/ui-style/SKILL.md).
 
+### Speed
+
+- Sova screens (Home, its Library tabs and shelves, Statistics, More and the game lists) change with a fast refresh. A full clean refresh comes every sixth screen change, after 20 updates on one screen, and after a book page, picture, game or sleep screen.
+- Going back to Home from a book reads the SD card a few times instead of dozens: the books, their progress and the drawn covers stay in memory.
+- A new chapter shows its first page after 2 pages are laid out instead of 9 (book footer on); the rest is laid out in the background.
+- Anti-aliased pages draw each gray level in one pass when there is memory for it (always on the X4 Pro), and font glyphs stay cached from page to page.
+- The reading position is saved after the page is on screen, not before it.
+- Waking from sleep reuses the display panel detected before sleep.
+- The Library reads each row once, opening a book reads its chapter list in blocks, and on the X4 and X3 an out-of-date Library index is rebuilt while Home sits idle.
+- Page-turn timings can be logged to the SD card (user guide, Troubleshooting).
+
 ### Battery and safety
 
 - Light sleep between inputs on the X4 Pro: when idle, the chip sleeps until a button, a touch or the next timer wakes it, instead of polling every 10 ms.
