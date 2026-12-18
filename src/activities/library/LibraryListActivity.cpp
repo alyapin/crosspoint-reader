@@ -102,13 +102,13 @@ void LibraryListActivity::onEnter() {
   // Rebuild when the index is missing, invalid, or was built with the other
   // metadata mode. Otherwise entering the screen stays instant.
   const bool readMetadata = SETTINGS.libraryUseMetadata != 0;
-  const bool rebuildNeeded = library::isLibraryIndexDirty() || !index.open(library::libraryIndexPath()) ||
-                             index.header().metadataEnabled != readMetadata;
+  const bool rebuildNeeded =
+      library::isLibraryIndexDirty() || !openIndex() || index.header().metadataEnabled != readMetadata;
   if (rebuildNeeded) {
-    index.close();
+    closeIndex();
     GUI.drawPopup(renderer, tr(STR_LIBRARY_REBUILDING));
     rebuildIndex();
-    if (!index.open(library::libraryIndexPath())) LOG_ERR("LIB", "cannot open library index");
+    if (!openIndex()) LOG_ERR("LIB", "cannot open library index");
   }
   degraded = index.isOpen() && index.ranksDegraded();
   if (index.isOpen() && index.dedupDegraded()) {
@@ -123,8 +123,18 @@ void LibraryListActivity::onEnter() {
 }
 
 void LibraryListActivity::onExit() {
-  index.close();
+  closeIndex();
   Activity::onExit();
+}
+
+bool LibraryListActivity::openIndex() {
+  rowGeneration++;
+  return index.open(library::libraryIndexPath());
+}
+
+void LibraryListActivity::closeIndex() {
+  rowGeneration++;
+  index.close();
 }
 
 bool LibraryListActivity::rebuildIndex() {
@@ -228,7 +238,7 @@ void LibraryListActivity::openSelectedBook() {
 // hold a file open at a time, and the reader is about to open files of its own.
 void LibraryListActivity::openBookByPath(const std::string& path) {
   app.clearTapFlash();
-  index.close();
+  closeIndex();
   onSelectBook(path);
 }
 
@@ -335,9 +345,9 @@ void LibraryListActivity::swipeDelete(const int entry) {
 void LibraryListActivity::promptRebuildIndex() {
   RenderLock lock(*this);
   GUI.drawPopup(renderer, tr(STR_LIBRARY_REBUILDING));
-  index.close();
+  closeIndex();
   rebuildIndex();
-  if (!index.open(library::libraryIndexPath())) LOG_ERR("LIB", "cannot open library index");
+  if (!openIndex()) LOG_ERR("LIB", "cannot open library index");
   resetAfterRebuild();
   requestUpdate(true);
 }
@@ -358,18 +368,18 @@ void LibraryListActivity::resetAfterRebuild() {
 
 void LibraryListActivity::promptRemoveRecentBook(const std::string& path, const std::string& title) {
   const bool reopenIndex = index.isOpen();
-  index.close();
+  closeIndex();
   auto confirmation = makeUniqueNoThrow<ConfirmationActivity>(renderer, mappedInput, tr(STR_REMOVE_FROM_RECENTS), title,
                                                               tr(STR_CANCEL), tr(STR_DELETE));
   if (!confirmation) {
     LOG_ERR("LIB", "OOM: recent removal confirmation");
-    if (reopenIndex && !index.open(library::libraryIndexPath())) LOG_ERR("LIB", "cannot reopen library index");
+    if (reopenIndex && !openIndex()) LOG_ERR("LIB", "cannot reopen library index");
     return;
   }
 
   startActivityForResult(std::move(confirmation), [this, path, reopenIndex](const ActivityResult& result) {
     swallowHeldReleases();
-    if (reopenIndex && !index.open(library::libraryIndexPath())) LOG_ERR("LIB", "cannot reopen library index");
+    if (reopenIndex && !openIndex()) LOG_ERR("LIB", "cannot reopen library index");
     if (!result.isCancelled && RECENT_BOOKS.removeByPath(path)) {
       resolvePinned();
       closeRouting();
@@ -404,12 +414,12 @@ void LibraryListActivity::promptDeleteBook(const int entry) {
 
 void LibraryListActivity::promptDeleteBookByPath(const std::string& path, const std::string& title) {
   // The dialog and the delete both want the card; reopen when we resume.
-  index.close();
+  closeIndex();
   auto confirmation = makeUniqueNoThrow<ConfirmationActivity>(renderer, mappedInput, tr(STR_DELETE_ITEM_CONFIRM), title,
                                                               tr(STR_CANCEL), tr(STR_DELETE));
   if (!confirmation) {
     LOG_ERR("LIB", "OOM: delete confirmation");
-    if (!index.open(library::libraryIndexPath())) LOG_ERR("LIB", "cannot reopen library index");
+    if (!openIndex()) LOG_ERR("LIB", "cannot reopen library index");
     return;
   }
 
@@ -427,7 +437,7 @@ void LibraryListActivity::promptDeleteBookByPath(const std::string& path, const 
         GUI.drawPopup(renderer, tr(STR_LIBRARY_REBUILDING));
         rebuildIndex();
       }
-      if (!index.open(library::libraryIndexPath())) LOG_ERR("LIB", "cannot reopen library index");
+      if (!openIndex()) LOG_ERR("LIB", "cannot reopen library index");
       if (!result.isCancelled) {
         resetAfterRebuild();
       }

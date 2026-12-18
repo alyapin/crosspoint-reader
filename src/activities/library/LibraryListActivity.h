@@ -72,6 +72,10 @@ class LibraryListActivity final : public UiTabListActivity {
   // it is well under a second, and it only runs when the index is missing or the
   // user asks.
   bool rebuildIndex();
+  // Every open and close of the index goes through these: cached rows are only
+  // valid for the open they were read from.
+  bool openIndex();
+  void closeIndex();
 
   // Input
   void openSelectedBook();
