@@ -142,7 +142,8 @@ bool BookMetadataCache::beginTocPass() {
     LOG_DBG("BMC", "Using fast index for %d spine items", spineCount);
   } else {
     // Wrapper OOM is fine: createTocEntry falls back to unbuffered reads.
-    passIn = makeUniqueNoThrow<serialization::BufferedFileReader>(spineFile, LOAD_IO_BUFFER_SIZE);
+    passIn = makeUniqueNoThrow<serialization::BufferedFileReader>(
+        spineFile, std::min<size_t>(LOAD_IO_BUFFER_SIZE, spineFile.size()));
   }
 
   // Wrapper OOM is fine: createTocEntry falls back to unbuffered writes.
