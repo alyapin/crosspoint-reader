@@ -28,6 +28,18 @@ void FontCacheManager::clearCache() {
 #endif
 }
 
+void FontCacheManager::trimCaches() {
+  if (fontDecompressor_) fontDecompressor_->trimCache();
+  for (auto& [id, font] : sdCardFonts_) {
+    font->clearCache();
+  }
+#if CROSSPOINT_VECTOR_FONTS
+  for (auto& [id, font] : ttfFonts_) {
+    if (font) font->trimCache();
+  }
+#endif
+}
+
 void FontCacheManager::releaseSdFontCaches() {
   if (fontDecompressor_) fontDecompressor_->clearCache();
   for (auto& [id, font] : sdCardFonts_) {
@@ -43,17 +55,13 @@ void FontCacheManager::releaseSdFontCaches() {
 void FontCacheManager::prewarmCache(int fontId, const char* utf8Text, uint8_t styleMask, bool accumulate) {
   // TTF (vector) font prewarm path. This is the single dispatch every draw path
   // funnels through (reader endScanAndPrewarm, the settings preview, UI text),
-  // so building here covers them all. accumulate=false means "this is the whole
-  // glyph set for this render" → replace; accumulate=true → add incrementally.
+  // so building here covers them all. Glyphs persist across renders, so either
+  // accumulate mode only adds what is missing.
   // styleMask is ignored: a TTF face has no synthesized bold/italic here.
 #if CROSSPOINT_VECTOR_FONTS
   auto tit = ttfFonts_.find(fontId);
   if (tit != ttfFonts_.end() && tit->second) {
-    if (accumulate) {
-      tit->second->addCoverage(utf8Text);
-    } else {
-      tit->second->build(utf8Text);
-    }
+    tit->second->addCoverage(utf8Text);
     return;
   }
 #endif
@@ -178,7 +186,7 @@ void FontCacheManager::recordText(const char* text, int fontId, EpdFontFamily::S
 
 FontCacheManager::PrewarmScope::PrewarmScope(FontCacheManager& manager) : manager_(&manager) {
   manager_->scanMode_ = ScanMode::Scanning;
-  manager_->clearCache();
+  manager_->trimCaches();
   manager_->resetStats();
   manager_->scanCodepointCount_ = 0;
   manager_->scanFontCount_ = 0;
@@ -228,7 +236,7 @@ FontCacheManager::PrewarmScope::~PrewarmScope() {
   if (active_) {
     endScanAndPrewarm();  // no-op if already called
     manager_->logStats("scope");
-    manager_->clearCache();
+    manager_->trimCaches();
   }
 }
 

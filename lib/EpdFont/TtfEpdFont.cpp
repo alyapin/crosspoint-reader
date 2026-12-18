@@ -247,6 +247,7 @@ void TtfEpdFont::flushFace(Face& f) {
   f.kernKeys.clear();
   f.kernVals.clear();
   f.used = 0;
+  f.dropped = false;
 }
 
 void TtfEpdFont::clearCache() {
@@ -255,6 +256,12 @@ void TtfEpdFont::clearCache() {
   // the next prewarm re-faults into buffers already sized to the book.
   for (Face& f : faces_) {
     if (f.inited) flushFace(f);
+  }
+}
+
+void TtfEpdFont::trimCache() {
+  for (Face& f : faces_) {
+    if (f.dropped) flushFace(f);
   }
 }
 
@@ -344,6 +351,7 @@ const EpdGlyph* TtfEpdFont::faultGlyph(Face& f, const uint32_t cp) {
     if (!reserveChecked(f.bmp, f.used + bytes, 4096, f.cap)) {
       bytes = 0;
       px = 0;
+      f.dropped = true;
     }
   }
 

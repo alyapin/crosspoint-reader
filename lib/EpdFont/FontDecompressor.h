@@ -22,8 +22,14 @@ class FontDecompressor {
   // Free all cached data (page buffer + hot group).
   void clearCache();
 
-  // Pre-scan UTF-8 text and extract needed glyph bitmaps into a flat page buffer.
-  // Each group is decompressed once into a temp buffer; only needed glyphs are kept.
+  // Scope boundary: frees the hot group, and the page buffer too when the heap is
+  // tight. Otherwise the page buffer stays for the next prewarm.
+  void trimCache();
+
+  // Pre-scan UTF-8 text and extract needed glyph bitmaps into the font's page buffer.
+  // Glyphs already there are copied; the rest come from their groups, each
+  // decompressed once into a temp buffer. The buffer keeps every glyph it held
+  // while the total fits MAX_PAGE_GLYPHS, else only this text's.
   // Returns the number of glyphs that couldn't be loaded (0 on full success).
   int prewarmCache(const EpdFontData* fontData, const char* utf8Text);
 
@@ -62,9 +68,12 @@ class FontDecompressor {
     const EpdFontData* fontData = nullptr;
     PageGlyphEntry* glyphs = nullptr;
     uint16_t glyphCount = 0;
+    uint32_t bufferBytes = 0;
+    uint32_t lastScope = 0;  // scopeSerial of its last prewarm; full slots evict the oldest
   };
   PageSlot pageSlots[MAX_PAGE_SLOTS] = {};
   uint8_t pageSlotCount = 0;
+  uint32_t scopeSerial = 1;  // advanced by trimCache()
 
   // Hot group: last decompressed group (byte-aligned) for non-prewarmed fallback path.
   // Kept in byte-aligned format; individual glyphs are compacted on demand into hotGlyphBuf.
@@ -87,6 +96,9 @@ class FontDecompressor {
 
   void freePageBuffer();
   void freeHotGroup();
+  PageSlot* findSlot(const EpdFontData* fontData);
+  PageSlot* acquireSlot(const EpdFontData* fontData);
+  static void freeSlot(PageSlot& slot);
   uint16_t getGroupIndex(const EpdFontData* fontData, uint32_t glyphIndex);
   uint32_t getAlignedOffset(const EpdFontData* fontData, uint16_t groupIndex, uint32_t glyphIndex);
   bool decompressGroup(const EpdFontData* fontData, uint16_t groupIndex, uint8_t* outBuf, uint32_t outSize);

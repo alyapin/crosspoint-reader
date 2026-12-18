@@ -54,6 +54,9 @@ class FontCacheManager {
   PrewarmScope createPrewarmScope();
 
  private:
+  // PrewarmScope boundary: unlike clearCache(), keeps the glyphs the next page can reuse.
+  void trimCaches();
+
   const std::map<int, EpdFontFamily>& fontMap_;
   const std::map<int, SdCardFont*>& sdCardFonts_;
   // Read only when CROSSPOINT_VECTOR_FONTS is on (PSRAM boards).
