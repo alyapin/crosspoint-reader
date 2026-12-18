@@ -2264,6 +2264,8 @@ void EpubReaderActivity::renderContents(std::unique_ptr<Page> page, const int or
   } pxcSlotGuard;
 
   auto* fcm = renderer.getFontCacheManager();
+  // Image decode needs the heap: hold only this page's glyphs, not those kept from earlier pages.
+  if (page->hasImages()) fcm->clearCache();
   auto scope = fcm->createPrewarmScope();
   page->render(renderer, fontId, orientedMarginLeft, orientedMarginTop);
   // Scan the status bar too: a CJK book/chapter title redirected to the SD
