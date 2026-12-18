@@ -15,7 +15,9 @@
 #include "BookFooter.h"
 #include "BookmarkEntry.h"
 #include "ChapterPosition.h"
+#include "ChapterTitleCache.h"
 #include "ClipSelectionActivity.h"
+#include "DeferredProgress.h"
 #include "EpubReaderMenuActivity.h"
 #include "LinkNoteTitle.h"
 #include "PageTurnQueue.h"
@@ -134,9 +136,10 @@ class EpubReaderActivity final : public ReaderActivity {
   uint16_t buildViewportHeight = 0;
   bool partialRebuildStartFailed = false;
 
-  int lastSavedSpineIndex = -1;
-  int lastSavedPage = -1;
-  int lastSavedPageCount = -1;
+  DeferredProgress progressWrite;
+  // A page was drawn since flushProgress() last ran. Idle frames write once per drawn page, so a failing
+  // card is not retried every frame; exit and sleep retry regardless.
+  bool pageWritesPending = false;
 
   static constexpr int BUILD_PAGES_PER_CHUNK = 8;
   static constexpr int BACKGROUND_BUILD_PAGES_PER_TICK = 2;
@@ -153,6 +156,7 @@ class EpubReaderActivity final : public ReaderActivity {
   bool anyButtonPressed() const;
   // Book footer (whole-book page, time left). Chapters other than the open one are laid out off
   // screen, one at a time, while the reader idles on a finished chapter, until every count is exact.
+  // With the footer off, only the next chapter is laid out ahead.
   BookFooter bookFooter;
   std::unique_ptr<Section> pagerSection;
   int pagerSpine = -1;
@@ -169,6 +173,9 @@ class EpubReaderActivity final : public ReaderActivity {
 #endif
   // At the last pager tick some chapter was still uncounted for this layout.
   bool pagerHasWork = true;
+  // A spine item laid out off screen (or failed) for laidOutAheadKey, so the pager does not reopen it.
+  int laidOutAheadSpine = -1;
+  uint32_t laidOutAheadKey = 0;
   void bookPagerTick();
   // Makes the queued page turns, all before the next render; a new chapter is laid out first.
   void applyQueuedTurns();
@@ -209,6 +216,9 @@ class EpubReaderActivity final : public ReaderActivity {
   void clearDeferredReposition();
   void rememberCurrentContentOffset();
   bool saveProgress(int spineIndex, int currentPage, int pageCount);
+  bool writeProgress(const ProgressRecord& record);
+  // Writes the position of the page last drawn and the book footer's counts; the render lock is held.
+  void flushProgress();
   void jumpToPercent(int percent);
   bool locateBookBytes(size_t targetSize, int& spineIndex, float& spineProgress) const;
   void restoreFb2Position(bool progressLoaded);
@@ -227,6 +237,9 @@ class EpubReaderActivity final : public ReaderActivity {
   void handleOverlayInput();
   void renderOverlay();
   std::string currentChapterTitle() const;
+  // The open chapter's contents title, or nullptr when it has none.
+  const std::string* tocTitle() const;
+  mutable ChapterTitleCache chapterTitleCache;
   // Text panel rows (font, size, line spacing, alignment, focus reading).
   std::string textRowName(int row) const;
   std::string textRowValue(int row) const;
@@ -299,6 +312,8 @@ class EpubReaderActivity final : public ReaderActivity {
       : ReaderActivity("EpubReader", renderer, mappedInput, std::move(bookPath), allowFastInitialRefresh) {}
   ~EpubReaderActivity() override;
 
+  void onExit() override;
+  void prepareForSleep() override;
   void loop() override;
   void render(RenderLock&& lock) override;
 

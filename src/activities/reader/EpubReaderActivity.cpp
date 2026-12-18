@@ -468,8 +468,8 @@ void EpubReaderActivity::bookPagerTick() {
   RenderLock lock(RenderLock::Mode::Try);
   if (!lock.ownsLock()) return;
   pagerHasWork = false;
-  // Footer switched off, or the page turner's radio holds the heap: let the off-screen build go.
-  if (!SETTINGS.statusBarSpec().showsBookFooter() || bleturner::holdsHeap()) {
+  // The page turner's radio holds the heap: let the off-screen build go.
+  if (bleturner::holdsHeap()) {
     stopBookPager();
     return;
   }
@@ -479,37 +479,70 @@ void EpubReaderActivity::bookPagerTick() {
     stopBookPager();
     return;
   }
+  // The footer counts every chapter. Without it only the next chapter is laid out, so the turn into it
+  // does not wait for its build.
+  const bool countPages = SETTINGS.statusBarSpec().showsBookFooter();
   // Counts are kept for the open chapter's layout; a build for any other layout is wasted.
   const ReaderRenderSpec spec = SETTINGS.readerRenderSpec(buildViewportWidth, buildViewportHeight);
   const uint32_t layoutKey = BookFooter::layoutKey(spec);
-  if (!bookFooter.tracksLayout(layoutKey)) {
+  if (countPages && !bookFooter.tracksLayout(layoutKey)) {
     stopBookPager();
     return;
   }
   // Another screen covered the reader since the build started; it may have used the CSS parser.
   if (pagerSection && (activityManager.visit() != pagerVisit || pagerLayoutKey != layoutKey)) stopBookPager();
-  pagerHasWork = pagerSection || bookFooter.nextSpineToPaginate(currentSpineIndex) >= 0;
+  if (pagerSection && !countPages && pagerSpine != currentSpineIndex + 1) stopBookPager();
+  const int ahead = currentSpineIndex + 1;
+  const bool aheadReady =
+      ahead >= epub->getSpineItemsCount() || (laidOutAheadSpine == ahead && laidOutAheadKey == layoutKey);
+  const int nextSpine = countPages ? bookFooter.nextSpineToPaginate(currentSpineIndex) : aheadReady ? -1 : ahead;
+  pagerHasWork = pagerSection || nextSpine >= 0;
   if (millis() - lastRenderCompleteMs < PAGER_IDLE_MS) return;
+#if !BOARD_HAS_PSRAM
+  // The off-screen build needs the heap more than the next turn needs its page kept; freed before the heap gate.
+  if (pagerHasWork) section->releaseReadAhead();
+#endif
   if (buttonContactClosed() || anyButtonPressed() || pendingTurns.pending() || !buildTickHeapGate()) return;
   if (!pagerHasWork) return;
   // Input is read between parse steps only. At the C3's 10 MHz idle clock one step outlasts a click,
   // which then goes unseen.
   HalPowerManager::Lock fullSpeed;
 
+  // The chapter's layout is on SD: count it for the footer.
+  const auto laidOut = [this, countPages, layoutKey](const int spine, const Section& chapter) {
+    laidOutAheadSpine = spine;
+    laidOutAheadKey = layoutKey;
+    if (!countPages) return;
+    bookFooter.noteChapter(layoutKey, spine, chapter);
+    bookFooter.persist();
+    // The last estimated chapter is counted: drop the "≈" now, not at the next page turn.
+    if (bookFooter.estimateOutdated()) requestUpdate();
+  };
+  // A failed build would likely fail again: not retried until the book is reopened.
+  const auto skip = [this, layoutKey](const int spine) {
+    bookFooter.skipSpine(spine);
+    laidOutAheadSpine = spine;
+    laidOutAheadKey = layoutKey;
+  };
+
   if (!pagerSection) {
-    const int spine = bookFooter.nextSpineToPaginate(currentSpineIndex);
+    const int spine = nextSpine;
     if (spine < 0) return;
     auto next = makeUniqueNoThrow<Section>(epub, spine, renderer);
     if (!next) return;
     if (next->loadSectionFile(spec) && !next->isPartial()) {
-      bookFooter.noteChapter(layoutKey, spine, *next);
-      bookFooter.persist();
-      if (bookFooter.estimateOutdated()) requestUpdate();
+      laidOut(spine, *next);
       return;
     }
-    if (!next->startBuild(spec)) {
+#if BOARD_HAS_PSRAM
+    // PSRAM has room to keep the fonts' tables, prewarmed for the next page, through an off-screen build.
+    const bool releaseFontCaches = !renderer.getTtfFonts().empty();
+#else
+    const bool releaseFontCaches = true;
+#endif
+    if (!next->startBuild(spec, nullptr, releaseFontCaches)) {
       LOG_ERR("ERS", "Book pager: failed to start spine %d", spine);
-      bookFooter.skipSpine(spine);
+      skip(spine);
       return;
     }
     pagerSection = std::move(next);
@@ -528,14 +561,11 @@ void EpubReaderActivity::bookPagerTick() {
   }
   if (!built) {
     LOG_ERR("ERS", "Book pager: build failed in spine %d", pagerSpine);
-    bookFooter.skipSpine(pagerSpine);
+    skip(pagerSpine);
     stopBookPager();
   } else if (pagerSection->isBuildComplete()) {
-    bookFooter.noteChapter(pagerLayoutKey, pagerSpine, *pagerSection);
+    laidOut(pagerSpine, *pagerSection);
     stopBookPager();
-    bookFooter.persist();
-    // The last estimated chapter is counted: drop the "≈" now, not at the next page turn.
-    if (bookFooter.estimateOutdated()) requestUpdate();
   }
 }
 
@@ -742,6 +772,13 @@ void EpubReaderActivity::loop() {
   rememberBookOnceRendered();
   serviceReadingStats();
 
+  // The drawn page is on the panel: write its position in a frame with no input to act on.
+  if (!pendingTurns.pending() && !gpio.wasAnyPressed() && !gpio.wasAnyReleased() && !gpio.wasTouchActivity() &&
+      !buttonContactClosed()) {
+    RenderLock lock(RenderLock::Mode::Try);
+    if (lock.ownsLock() && pageWritesPending) flushProgress();
+  }
+
   // The radio stopped for a chapter build: once the render task has let go of the lock, that page
   // is on screen; once the build tick below has finished the chapter, no parser is left alive and
   // the radio may start again.
@@ -783,7 +820,8 @@ void EpubReaderActivity::loop() {
       idlePrewarmPage = section->currentPage;
       const int nextPage = section->currentPage + 1;
       if (nextPage < static_cast<int>(section->pageCount)) {
-        if (const auto p = section->loadPage(nextPage)) {
+        // Kept by the section: the next forward turn draws it without reading it again.
+        if (const Page* p = section->readAhead(nextPage)) {
           if (auto* fcm = renderer.getFontCacheManager()) {
             const auto t0 = millis();
             auto scope = fcm->createPrewarmScope();
@@ -1517,6 +1555,8 @@ bool EpubReaderActivity::launchKOReaderSync() {
   std::string localChapterName = (tocIdx >= 0) ? epub->getTocItem(tocIdx).title : "";
   const std::string savedEpubPath = epub->getPath();
 
+  // The book footer's counts; the destructor cannot write them once epub is released below.
+  flushProgress();
   if (!saveProgress(currentSpineIndex, currentPage, totalPages)) {
     LOG_ERR("KOSync", "Aborting sync because current progress could not be saved");
     pendingSyncSaveError = true;
@@ -1863,6 +1903,15 @@ void EpubReaderActivity::renderBook() {
   buildViewportHeight = viewportHeight;
 
   const ReaderRenderSpec renderSpec = SETTINGS.readerRenderSpec(viewportWidth, viewportHeight);
+  // A build before the page shows stops at that page and the next one; the background builds the
+  // rest. Long builds go a chunk at a time, so the indexing popup is still checked between steps.
+  // Only with the book footer: its map estimates a chapter until a few pages can. Without it, the
+  // status bar's estimate needs a chunk of pages.
+  const bool buildToPage = SETTINGS.statusBarSpec().showsBookFooter();
+  const auto pagesToBuild = [this, buildToPage](const int page) {
+    if (!buildToPage) return BUILD_PAGES_PER_CHUNK;
+    return std::clamp(page + 2 - static_cast<int>(section->pageCount), 1, BUILD_PAGES_PER_CHUNK);
+  };
 
   if (!section) {
     const auto filepath = epub->getSpineItem(currentSpineIndex).href;
@@ -1969,6 +2018,14 @@ void EpubReaderActivity::renderBook() {
             showBuildError();
             return;
           }
+          // Until it has pages enough to extrapolate from, a new chapter counts as the footer counts it before
+          // its layout. A chapter that count keeps within one chunk is laid out a chunk at once, as before.
+          bool shortChapter = false;
+          if (buildToPage && !section->isPartial()) {
+            const uint16_t estimate = bookFooter.chapterEstimate(sectionLayoutKey, currentSpineIndex);
+            section->setEarlyEstimate(estimate);
+            shortChapter = estimate <= BUILD_PAGES_PER_CHUNK;
+          }
           while (!section->isBuildComplete() &&
                  (anchorJump               ? !section->findAnchor(pendingAnchor)
                   : offsetJump.has_value() ? !section->buildReachedVisibleTextOffset(*offsetJump)
@@ -1976,7 +2033,8 @@ void EpubReaderActivity::renderBook() {
             if (buildPopupPending && millis() - buildStartMs >= BUILD_POPUP_DEADLINE_MS) {
               showBuildPopup(renderer, pagesUntilFullRefresh);
             }
-            if (!section->buildSomeMore(BUILD_PAGES_PER_CHUNK)) {
+            if (!section->buildSomeMore(anchorJump || offsetJump.has_value() || shortChapter ? BUILD_PAGES_PER_CHUNK
+                                                                                             : pagesToBuild(target))) {
               LOG_ERR("ERS", "Failed during incremental section build");
               section.reset();
               buildPopupPending = false;
@@ -2046,7 +2104,7 @@ void EpubReaderActivity::renderBook() {
       return;
     }
     while (!section->isBuildComplete() && section->currentPage >= static_cast<int>(section->pageCount)) {
-      if (!section->buildSomeMore(BUILD_PAGES_PER_CHUNK)) {
+      if (!section->buildSomeMore(pagesToBuild(section->currentPage))) {
         LOG_ERR("ERS", "Failed during incremental section build");
         section.reset();
         showBuildError();
@@ -2056,7 +2114,7 @@ void EpubReaderActivity::renderBook() {
   }
   if (section->isBuilding()) {
     while (!section->isBuildComplete() && section->currentPage >= static_cast<int>(section->pageCount)) {
-      if (!section->buildSomeMore(BUILD_PAGES_PER_CHUNK)) {
+      if (!section->buildSomeMore(pagesToBuild(section->currentPage))) {
         LOG_ERR("ERS", "Failed during incremental section build");
         section.reset();
         showBuildError();
@@ -2143,15 +2201,10 @@ void EpubReaderActivity::renderBook() {
     markPageRendered();
   }
 
-  if (currentSpineIndex != lastSavedSpineIndex || section->currentPage != lastSavedPage ||
-      section->pageCount != lastSavedPageCount) {
-    if (saveProgress(currentSpineIndex, section->currentPage, section->estimatedTotalPages())) {
-      lastSavedSpineIndex = currentSpineIndex;
-      lastSavedPage = section->currentPage;
-      lastSavedPageCount = section->estimatedTotalPages();
-    }
-  }
-  bookFooter.persist();
+  progressWrite.noteShown(
+      {currentSpineIndex, section->currentPage, section->estimatedTotalPages(), currentPageVisibleOffset},
+      section->pageCount);
+  pageWritesPending = true;
   perftrace::end(lastRenderCompleteMs);
 
   showPendingSyncSaveError();
@@ -2251,10 +2304,36 @@ bool EpubReaderActivity::saveProgress(int spineIndex, int currentPage, int pageC
                  ? currentPageVisibleOffset
                  : section->getVisibleTextOffsetForPage(static_cast<uint16_t>(currentPage));
   }
-  if (!EpubReaderUtils::saveProgress(*epub, spineIndex, currentPage, pageCount, offset)) return false;
+  if (!writeProgress({spineIndex, currentPage, pageCount, offset})) return false;
+  progressWrite.supersede();
+  return true;
+}
+
+bool EpubReaderActivity::writeProgress(const ProgressRecord& record) {
+  if (!EpubReaderUtils::saveProgress(*epub, record.spine, record.page, record.pageCount, record.visibleOffset)) {
+    return false;
+  }
   // Kept until removed, so a failed removal is tried again on the next save.
   if (clearFb2PositionOnSave && epub->clearFb2Position()) clearFb2PositionOnSave = false;
   return true;
+}
+
+void EpubReaderActivity::flushProgress() {
+  pageWritesPending = false;
+  if (!epub) return;
+  progressWrite.flush([this](const ProgressRecord& record) { return writeProgress(record); });
+  bookFooter.persist();
+}
+
+// Both run with the render lock held.
+void EpubReaderActivity::onExit() {
+  flushProgress();
+  ReaderActivity::onExit();
+}
+
+void EpubReaderActivity::prepareForSleep() {
+  flushProgress();
+  ReaderActivity::prepareForSleep();
 }
 
 void EpubReaderActivity::rememberCurrentContentOffset() {
@@ -2684,11 +2763,7 @@ void EpubReaderActivity::renderStatusBar() const {
   } else if (sb.titleMode == CrossPointSettings::STATUS_BAR_TITLE::CHAPTER_TITLE) {
     title = tr(STR_UNNAMED);
     if (epub) {
-      const int tocIndex = epub->getTocIndexForSpineIndex(currentSpineIndex);
-      if (tocIndex != -1) {
-        const auto tocItem = epub->getTocItem(tocIndex);
-        title = tocItem.title;
-      }
+      if (const std::string* tocItemTitle = tocTitle()) title = *tocItemTitle;
     }
   } else if (sb.titleMode == CrossPointSettings::STATUS_BAR_TITLE::BOOK_TITLE) {
     title = epub ? epub->getTitle() : "";
@@ -2727,11 +2802,16 @@ bool EpubReaderActivity::usesToolbarMenu() const {
 
 std::string EpubReaderActivity::currentChapterTitle() const {
   if (!epub) return "";
-  const int tocIndex = epub->getTocIndexForSpineIndex(currentSpineIndex);
-  if (tocIndex != -1) {
-    return epub->getTocItem(tocIndex).title;
-  }
+  if (const std::string* title = tocTitle()) return *title;
   return tr(STR_UNNAMED);
+}
+
+const std::string* EpubReaderActivity::tocTitle() const {
+  return chapterTitleCache.get(currentSpineIndex, [this](const int spine) -> std::optional<std::string> {
+    const int tocIndex = epub->getTocIndexForSpineIndex(spine);
+    if (tocIndex == -1) return std::nullopt;
+    return epub->getTocItem(tocIndex).title;
+  });
 }
 
 std::string EpubReaderActivity::textRowName(int row) const {

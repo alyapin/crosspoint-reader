@@ -24,6 +24,8 @@ class BookFooter {
   // Before drawing the page section->currentPage of `spine`. manualTurn is
   // false for automatic page turns, which say nothing about reading speed.
   void onPage(uint32_t layoutKey, int spine, const Section& section, uint32_t pageOffset, bool manualTurn);
+  // The count the footer gives `spine` while it is not laid out under layoutKey.
+  uint16_t chapterEstimate(uint32_t layoutKey, int spine);
   // A chapter laid out off screen under layoutKey.
   void noteChapter(uint32_t layoutKey, int spine, const Section& section);
   // The footer on screen shows an estimate, but every count is known now.
@@ -43,6 +45,8 @@ class BookFooter {
 
  private:
   void loadMap();
+  // Switches the map to layoutKey, with the counts saved for it.
+  void trackLayout(uint32_t layoutKey);
   void savePace();
   // Records a finished section's page count and last page offset.
   void recordChapter(uint32_t layoutKey, int spine, const Section& section);

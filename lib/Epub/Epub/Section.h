@@ -57,6 +57,11 @@ class Section {
     uint32_t smoothedAtConsumed = 0;
   };
   std::unique_ptr<BuildContext> build_;
+  // Reported by estimatedTotalPages() while a fresh build has too few pages to extrapolate from.
+  uint16_t earlyEstimate_ = 0;
+  // A page read ahead by readAhead(), until loadPage() asks for it or for another page.
+  std::unique_ptr<Page> aheadPage_;
+  int aheadIndex_ = -1;
   bool buildComplete_ = false;
   // Pages laid out by the active build (== build_->lut.size()). Distinct from pageCount,
   // which is the pages *available to read* and also counts a loaded partial file's pages.
@@ -98,7 +103,9 @@ class Section {
   // builds. createSectionFile() above is the one-shot wrapper over these.
   //   if (!startBuild(...)) fail;
   //   each tick: buildSomeMore(N); render up to pageCount; when isBuildComplete() stop.
-  bool startBuild(const ReaderRenderSpec& spec, const std::function<void()>& popupFn = nullptr);
+  // releaseFontCaches false keeps the rebuildable font caches through the build (off-screen builds with RAM to spare).
+  bool startBuild(const ReaderRenderSpec& spec, const std::function<void()>& popupFn = nullptr,
+                  bool releaseFontCaches = true);
   // Lay out up to maxPages more pages (maxPages <= 0 = build to completion). Returns
   // false on error (the build is abandoned). Sets isBuildComplete() when finished.
   // yieldNow, when given, is asked after every parse step (1 KB of HTML, whose callbacks may
@@ -113,6 +120,8 @@ class Section {
   // estimate (pages so far scaled by totalBytes/bytesConsumed, damped by an EMA) while a giant spine
   // is still building, so "page X of Y" / progress don't read off the small build watermark.
   uint16_t estimatedTotalPages() const;
+  // The count to report until a fresh build has laid out enough pages to extrapolate from.
+  void setEarlyEstimate(const uint16_t pages) { earlyEstimate_ = pages; }
   void abandonBuild();
   // Persist an in-progress build as a partial section file (version sentinel + LUTs +
   // watermark trailer) instead of discarding it, so the next open of this spine can show
@@ -126,6 +135,10 @@ class Section {
   // Unified page read: from the active build if it has reached the page, otherwise from
   // the on-disk file (finalized section, or a partial the rebuild hasn't caught up to).
   std::unique_ptr<Page> loadPage(int page);
+  // Reads `page` now and keeps it for the loadPage() call that asks for it next.
+  const Page* readAhead(int page);
+  // Frees the page readAhead() kept, for a build that needs the heap; startBuild() does it too.
+  void releaseReadAhead();
 
   std::string getTextFromSectionFile();
 

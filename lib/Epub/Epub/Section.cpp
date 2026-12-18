@@ -302,13 +302,15 @@ bool Section::createSectionFile(const ReaderRenderSpec& spec, const std::functio
   return buildComplete_;
 }
 
-bool Section::startBuild(const ReaderRenderSpec& spec, const std::function<void()>& popupFn) {
+bool Section::startBuild(const ReaderRenderSpec& spec, const std::function<void()>& popupFn,
+                         const bool releaseFontCaches) {
   if (build_) {
     LOG_ERR("SCT", "startBuild called while a build is already active");
     return false;
   }
+  releaseReadAhead();
   // Reclaim rebuildable font caches before CSS and layout allocations.
-  if (auto* fontCache = renderer.getFontCacheManager()) {
+  if (auto* fontCache = renderer.getFontCacheManager(); fontCache && releaseFontCaches) {
     fontCache->releaseSdFontCaches();
   }
   buildComplete_ = false;
@@ -633,6 +635,12 @@ uint16_t Section::estimatedTotalPages() const {
   if (!build_) {
     return partial_ ? partialEstimate() : pageCount;  // partial -> extrapolate, finalized -> exact
   }
+  // Fewer pages than the reader's first build chunk are too small a sample: a few pages of a long
+  // chapter, or a short one whose HTML is all read before its pages are laid out.
+  constexpr uint16_t MIN_EXTRAPOLATION_PAGES = 8;
+  if (!partial_ && earlyEstimate_ > 0 && builtPageCount_ < MIN_EXTRAPOLATION_PAGES) {
+    return std::max(pageCount, earlyEstimate_);
+  }
   const uint32_t consumed = build_->bytesConsumed;
   const uint32_t total = build_->totalBytes;
   if (builtPageCount_ == 0 || consumed == 0 || total <= consumed) return partialEstimate();
@@ -909,6 +917,8 @@ std::unique_ptr<Page> Section::loadPageAt(const int page) const {
 }
 
 std::unique_ptr<Page> Section::loadPage(const int page) {
+  if (aheadPage_ && page == aheadIndex_) return std::move(aheadPage_);
+  aheadPage_.reset();
   if (page < 0) {
     return nullptr;
   }
@@ -923,6 +933,14 @@ std::unique_ptr<Page> Section::loadPage(const int page) {
   }
   return loadPageAt(page);
 }
+
+const Page* Section::readAhead(const int page) {
+  aheadPage_ = loadPage(page);
+  aheadIndex_ = page;
+  return aheadPage_.get();
+}
+
+void Section::releaseReadAhead() { aheadPage_.reset(); }
 
 std::string Section::getTextFromSectionFile() {
   std::string fullText;

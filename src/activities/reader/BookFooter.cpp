@@ -65,13 +65,7 @@ void BookFooter::onPage(const uint32_t key, const int spine, const Section& sect
   timeText_[0] = '\0';
   if (spine < 0 || static_cast<size_t>(spine) >= map.spineCount()) return;
 
-  if (!tracksLayout(key)) {
-    map.relayout(key);
-    skipped.assign(map.spineCount(), false);
-    loadMap();
-    layoutSet = true;
-    mapDirty = false;
-  }
+  trackLayout(key);
   const bool chapterExact = !section.isBuilding() && !section.isPartial();
   if (chapterExact && map.pagesOf(spine) != section.pageCount) recordChapter(key, spine, section);
 
@@ -111,6 +105,21 @@ void BookFooter::onPage(const uint32_t key, const int spine, const Section& sect
   const uint32_t pagesLeft = pos.total - pos.page + 1;
   formatTimeLeft(readingSecondsLeft(pagesLeft, charsPerPage, pace.charsPerMinute()), tr(STR_TIME_LEFT_MIN),
                  tr(STR_TIME_LEFT_HOURS), tr(STR_TIME_LEFT_HOURS_MIN), timeText_, sizeof(timeText_));
+}
+
+void BookFooter::trackLayout(const uint32_t key) {
+  if (tracksLayout(key)) return;
+  map.relayout(key);
+  skipped.assign(map.spineCount(), false);
+  loadMap();
+  layoutSet = true;
+  mapDirty = false;
+}
+
+uint16_t BookFooter::chapterEstimate(const uint32_t layoutKey, const int spine) {
+  if (spine < 0 || static_cast<size_t>(spine) >= map.spineCount()) return 0;
+  trackLayout(layoutKey);
+  return static_cast<uint16_t>(map.estimatePages(static_cast<size_t>(spine)));
 }
 
 void BookFooter::noteChapter(const uint32_t layoutKey, const int spine, const Section& section) {
