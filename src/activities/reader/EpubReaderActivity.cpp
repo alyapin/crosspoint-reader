@@ -41,6 +41,7 @@
 #include "EpubReaderFootnoteSelectActivity.h"
 #include "EpubReaderPercentSelectionActivity.h"
 #include "EpubReaderUtils.h"
+#include "GrayPassSkip.h"
 #include "KOReaderCredentialStore.h"
 #include "KOReaderSyncActivity.h"
 #include "MappedInputManager.h"
@@ -2492,7 +2493,18 @@ void EpubReaderActivity::renderContents(std::unique_ptr<Page> page, const int or
 #endif
       return buf;
     };
-    auto lsbPlaneBuf = overlapRefresh ? allocPlaneBuf() : PlaneBuf{};
+    // A turn queued during the B/W waveform replaces this page at once: its gray pass is dropped, and
+    // the cleanup rebuilds the baseline the async B/W refresh left stale, as the OOM path below does.
+    const auto turnQueued = [&] { return skipGrayPassForQueuedTurn(overlapRefresh, pendingTurns); };
+    const auto skipGrayPass = [&](const uint32_t tGrayRender, const uint32_t tWait) {
+      renderer.setRenderMode(GfxRenderer::BW);
+      renderer.cleanupGrayscaleWithFrameBuffer();
+      perftrace::stages(tPrewarm - t0, tBwRender - tPrewarm, tDisplay - tBwRender, tWait - tGrayRender,
+                        tGrayRender - tDisplay, 0, perftrace::now() - tWait, tWait);
+      LOG_DBG("ERS", "Page render: turn queued, gray pass skipped, total=%lums", millis() - t0);
+    };
+
+    auto lsbPlaneBuf = overlapRefresh && !turnQueued() ? allocPlaneBuf() : PlaneBuf{};
     auto msbPlaneBuf = lsbPlaneBuf ? allocPlaneBuf() : PlaneBuf{};
 
     if (lsbPlaneBuf) {
@@ -2502,6 +2514,10 @@ void EpubReaderActivity::renderContents(std::unique_ptr<Page> page, const int or
 
       renderer.waitRefreshComplete();
       const auto tWait = millis();
+      if (turnQueued()) {
+        skipGrayPass(tGrayRender, tWait);
+        return;
+      }
 
       renderer.writeGrayscalePlaneStrip(true, lsbPlaneBuf.get(), 0, gh);
       if (msbPlaneBuf) {
@@ -2531,6 +2547,10 @@ void EpubReaderActivity::renderContents(std::unique_ptr<Page> page, const int or
       auto scratch = makeUniqueNoThrow<uint8_t[]>(static_cast<size_t>(gwBytes) * STRIP_ROWS);
       renderer.waitRefreshComplete();
       const uint32_t tWait = perftrace::now();
+      if (turnQueued()) {
+        skipGrayPass(tDisplay, tWait);
+        return;
+      }
       if (!scratch) {
         LOG_ERR("ERS", "OOM: grayscale strip scratch (%d bytes); skipping AA this page", gwBytes * STRIP_ROWS);
         if (overlapRefresh || combinedGrayscaleBase) {

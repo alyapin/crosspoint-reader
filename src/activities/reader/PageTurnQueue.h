@@ -1,5 +1,6 @@
 #pragma once
 
+#include <atomic>
 #include <cstdint>
 
 // Page turns pressed while the reader cannot turn yet: during a panel refresh, a chapter layout, or
@@ -24,5 +25,5 @@ class PageTurnQueue {
   }
 
  private:
-  int8_t turns = 0;
+  std::atomic<int8_t> turns{0};  // the render task reads it mid-page
 };
