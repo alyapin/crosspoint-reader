@@ -2379,15 +2379,31 @@ void EpubReaderActivity::renderContents(std::unique_ptr<Page> page, const int or
 
     constexpr size_t PLANE_BUF_HEADROOM = 60000;
     constexpr size_t PLANE_BUF_MAX_ALLOC_RESERVE = 16 * 1024;
-    // With PSRAM, malloc serves blocks this large from PSRAM, so internal RAM says nothing about the fit.
-    const auto planeBufFits = [planeBytes] {
-      const auto psram = HalMemory::getPsramHeap();
-      const auto heap = psram.totalBytes > 0 ? psram : HalMemory::getInternalHeap();
-      return heap.freeBytes >= planeBytes + PLANE_BUF_HEADROOM &&
-             heap.largestBlockBytes >= planeBytes + PLANE_BUF_MAX_ALLOC_RESERVE;
+    struct PlaneBuf {
+      HalMemory::PsramBuffer psram;
+      std::unique_ptr<uint8_t[]> internal;
+      uint8_t* get() const { return psram ? psram.get() : internal.get(); }
+      explicit operator bool() const { return get() != nullptr; }
     };
-    auto lsbPlaneBuf = (overlapRefresh && planeBufFits()) ? makeUniqueNoThrow<uint8_t[]>(planeBytes) : nullptr;
-    auto msbPlaneBuf = (lsbPlaneBuf && planeBufFits()) ? makeUniqueNoThrow<uint8_t[]>(planeBytes) : nullptr;
+    // With PSRAM, planes come from PSRAM only: an internal fallback would take ~48 KB from BLE and later renders.
+    const auto allocPlaneBuf = [planeBytes] {
+      PlaneBuf buf;
+      const auto psram = HalMemory::getPsramHeap();
+      const bool hasPsram = psram.totalBytes > 0;
+      const auto heap = hasPsram ? psram : HalMemory::getInternalHeap();
+      if (heap.freeBytes < planeBytes + PLANE_BUF_HEADROOM ||
+          heap.largestBlockBytes < planeBytes + PLANE_BUF_MAX_ALLOC_RESERVE) {
+        return buf;
+      }
+      if (hasPsram) {
+        buf.psram = HalMemory::allocatePsram(planeBytes);
+      } else {
+        buf.internal = makeUniqueNoThrow<uint8_t[]>(planeBytes);
+      }
+      return buf;
+    };
+    auto lsbPlaneBuf = overlapRefresh ? allocPlaneBuf() : PlaneBuf{};
+    auto msbPlaneBuf = lsbPlaneBuf ? allocPlaneBuf() : PlaneBuf{};
 
     if (lsbPlaneBuf) {
       renderPlaneToBuffer(true, lsbPlaneBuf.get());
