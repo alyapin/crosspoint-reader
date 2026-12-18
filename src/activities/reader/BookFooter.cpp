@@ -34,8 +34,10 @@ uint32_t BookFooter::layoutKey(const ReaderRenderSpec& spec) {
 void BookFooter::open(const Epub& epub) {
   const int count = epub.getSpineItemsCount();
   std::vector<uint32_t> ends;
-  ends.reserve(count);
-  for (int i = 0; i < count; i++) ends.push_back(static_cast<uint32_t>(epub.getCumulativeSpineItemSize(i)));
+  if (!epub.getCumulativeSpineItemSizes(ends)) {
+    ends.reserve(count);
+    for (int i = 0; i < count; i++) ends.push_back(static_cast<uint32_t>(epub.getCumulativeSpineItemSize(i)));
+  }
   map.reset(std::move(ends), 0);
   skipped.assign(count, false);
   mapPath = epub.getCachePath() + "/book_pages.bin";

@@ -283,7 +283,6 @@ bool EpubReaderActivity::loadBook() {
     return static_cast<Epub*>(ctx)->extractItemToFile(src, dest);
   });
 
-  epub->setupCacheDir();
   bookFooter.open(*epub);
 
   HalFile f;

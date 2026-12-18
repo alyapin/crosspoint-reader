@@ -94,6 +94,26 @@ void serviceBuilder(uint32_t& workUnits) {
   if ((++workUnits & 0x1Fu) == 0) delay(1);
 }
 
+// The caller's stop request, polled at most every STOP_POLL_MS so it can sit in
+// per-record loops of every phase. A request latches into stats.interrupted.
+constexpr uint32_t STOP_POLL_MS = 5;
+struct StopCheck {
+  bool (*poll)() = nullptr;
+  BuildStats& stats;
+  uint32_t lastMs = 0;
+  bool polled = false;
+
+  bool operator()() {
+    if (stats.interrupted || !poll) return stats.interrupted;
+    const uint32_t now = millis();
+    if (polled && now - lastMs < STOP_POLL_MS) return false;
+    polled = true;
+    lastMs = now;
+    stats.interrupted = poll();
+    return stats.interrupted;
+  }
+};
+
 bool recoverInterruptedInstall() {
   if (!Storage.exists(BACKUP_PATH)) return true;
   if (!Storage.exists(INDEX_PATH)) {
@@ -261,6 +281,7 @@ struct WalkState {
   bool dedupDegraded = false;
   bool failed = false;
   bool readMetadata = false;
+  StopCheck* stop = nullptr;
   LibraryIndexFile* previous = nullptr;
   BuildStats* stats = nullptr;
   uint16_t enriched = 0;
@@ -477,6 +498,7 @@ void walk(WalkState& st, const std::string& path, const int depth) {
 
   for (HalFile entry = dir.openNextFile(); entry; entry = dir.openNextFile()) {
     serviceBuilder(st.serviceUnits);
+    if (!st.failed && (*st.stop)()) st.failed = true;
     if (st.failed || st.books >= CLIX_MAX_RECORDS) {
       entry.close();
       break;
@@ -633,8 +655,12 @@ bool emitIndex(const char* folderStagePath, WalkState& st, const uint16_t* order
       outBuffer.write(zeros, want);
     }
   };
-  const auto readStageAt = [&stage, &ioFailed](const uint64_t offset, void* data, const size_t len) {
+  const auto readStageAt = [&stage, &ioFailed, &st](const uint64_t offset, void* data, const size_t len) {
     if (ioFailed) return false;
+    if ((*st.stop)()) {
+      ioFailed = true;
+      return false;
+    }
     if (!stage.seekSet(offset) || stage.read(reinterpret_cast<uint8_t*>(data), len) != static_cast<int>(len)) {
       LOG_ERR("LIBIDX", "record stage read failed at %u", static_cast<unsigned>(offset));
       ioFailed = true;
@@ -941,7 +967,7 @@ bool emitIndex(const char* folderStagePath, WalkState& st, const uint16_t* order
   }
 
   if (ioFailed) {
-    LOG_ERR("LIBIDX", "emit failed while reading the record stage");
+    if (!stats.interrupted) LOG_ERR("LIBIDX", "emit failed while reading the record stage");
     outBuffer.flush();
     stage.close();
     out.close();
@@ -1045,9 +1071,11 @@ bool emitIndex(const char* folderStagePath, WalkState& st, const uint16_t* order
   const bool closed = out.close();
 
   if (ioFailed || !sizeMatches || !closed) {
-    LOG_ERR("LIBIDX", "emit incomplete (I/O %s, close %s, size %u vs %u) — keeping the old index",
-            ioFailed ? "failed" : "ok", closed ? "ok" : "failed", static_cast<unsigned>(written),
-            static_cast<unsigned>(header.selfSize));
+    if (!stats.interrupted) {
+      LOG_ERR("LIBIDX", "emit incomplete (I/O %s, close %s, size %u vs %u) — keeping the old index",
+              ioFailed ? "failed" : "ok", closed ? "ok" : "failed", static_cast<unsigned>(written),
+              static_cast<unsigned>(header.selfSize));
+    }
     // Leave the previous index alone. A shelf that is a rebuild out of date is
     // worth incomparably more than none at all, and a full card is exactly when
     // the reader can least afford to lose it.
@@ -1101,10 +1129,11 @@ bool markLibraryIndexDirty() {
 
 bool isLibraryIndexDirty() { return dirtyInMemory || Storage.exists(DIRTY_PATH); }
 
-bool buildLibraryIndex(const char* rootPath, BuildStats& stats, const bool readMetadata) {
+bool buildLibraryIndex(const char* rootPath, BuildStats& stats, const bool readMetadata, bool (*shouldStop)()) {
   const uint32_t startMs = millis();
   uint32_t serviceUnits = 0;
   stats = BuildStats{};
+  StopCheck stop{shouldStop, stats};
 
   Storage.mkdir(CACHE_DIR);
   if (!recoverInterruptedInstall()) return false;
@@ -1153,6 +1182,7 @@ bool buildLibraryIndex(const char* rootPath, BuildStats& stats, const bool readM
 
       for (uint16_t i = 0; i < priorCount; i++) {
         serviceBuilder(serviceUnits);
+        if (stop()) return false;
         ClixRecord r{};
         uint64_t pathHash = 0;
         if (!previous.readRecord(i, r) || !previous.readPathHash(r, pathHash)) {
@@ -1180,6 +1210,7 @@ bool buildLibraryIndex(const char* rootPath, BuildStats& stats, const bool readM
   st.prior = priorList.get();
   st.priorCount = priorList ? priorCount : 0;
   st.readMetadata = readMetadata;
+  st.stop = &stop;
   st.previous = previous.isOpen() ? &previous : nullptr;
   st.stats = &stats;
 
@@ -1206,7 +1237,11 @@ bool buildLibraryIndex(const char* rootPath, BuildStats& stats, const bool readM
   LOG_DBG("LIBIDX", "phase walk/metadata/stage: %ums", static_cast<unsigned>(millis() - walkStartMs));
 
   if (st.failed || !stageFlushed || !stageClosed || !foldersClosed) {
-    LOG_ERR("LIBIDX", "staging failed; keeping the previous index");
+    if (stats.interrupted) {
+      LOG_INF("LIBIDX", "walk interrupted; keeping the previous index");
+    } else {
+      LOG_ERR("LIBIDX", "staging failed; keeping the previous index");
+    }
     Storage.remove(STAGE_PATH);
     Storage.remove(folderStagePath.c_str());
     return false;
@@ -1271,9 +1306,11 @@ bool buildLibraryIndex(const char* rootPath, BuildStats& stats, const bool readM
     for (uint16_t i = 0; i < st.books; i++) {
       serviceBuilder(serviceUnits);
       ClixRecord r{};
-      if (!read.seekSet(static_cast<uint64_t>(i) * STAGE_STRIDE) ||
+      if (stop() || !read.seekSet(static_cast<uint64_t>(i) * STAGE_STRIDE) ||
           read.read(reinterpret_cast<uint8_t*>(&r), sizeof(r)) != static_cast<int>(sizeof(r))) {
-        LOG_ERR("LIBIDX", "firstSeen reconciliation: short read at record %u", static_cast<unsigned>(i));
+        if (!stats.interrupted) {
+          LOG_ERR("LIBIDX", "firstSeen reconciliation: short read at record %u", static_cast<unsigned>(i));
+        }
         read.close();
         Storage.remove(STAGE_PATH);
         Storage.remove(folderStagePath.c_str());
@@ -1364,9 +1401,11 @@ bool buildLibraryIndex(const char* rootPath, BuildStats& stats, const bool readM
         serviceBuilder(serviceUnits);
         ClixRecord r{};
         const uint64_t offset = static_cast<uint64_t>(i) * STAGE_STRIDE;
-        if (!stage.seekSet(offset) ||
+        if (stop() || !stage.seekSet(offset) ||
             stage.read(reinterpret_cast<uint8_t*>(&r), sizeof(r)) != static_cast<int>(sizeof(r))) {
-          LOG_ERR("LIBIDX", "title sort: record stage read failed at %u", static_cast<unsigned>(offset));
+          if (!stats.interrupted) {
+            LOG_ERR("LIBIDX", "title sort: record stage read failed at %u", static_cast<unsigned>(offset));
+          }
           stage.close();
           Storage.remove(STAGE_PATH);
           Storage.remove(folderStagePath.c_str());
@@ -1408,10 +1447,11 @@ bool buildLibraryIndex(const char* rootPath, BuildStats& stats, const bool readM
   stats.indexReplaced = ok;
   LOG_INF("LIBIDX",
           "%s: %u books, %u folders, %u parsed, %u metadata reused, replaced %u, %u dup dropped, %u unreadable, %ums",
-          ok ? "built" : "FAILED", static_cast<unsigned>(stats.books), static_cast<unsigned>(stats.folders),
-          static_cast<unsigned>(stats.parsed), static_cast<unsigned>(stats.metadataReused),
-          static_cast<unsigned>(stats.indexReplaced), static_cast<unsigned>(stats.duplicatesDropped),
-          static_cast<unsigned>(stats.unreadableSkipped), static_cast<unsigned>(stats.walkMs));
+          ok ? "built" : (stats.interrupted ? "interrupted" : "FAILED"), static_cast<unsigned>(stats.books),
+          static_cast<unsigned>(stats.folders), static_cast<unsigned>(stats.parsed),
+          static_cast<unsigned>(stats.metadataReused), static_cast<unsigned>(stats.indexReplaced),
+          static_cast<unsigned>(stats.duplicatesDropped), static_cast<unsigned>(stats.unreadableSkipped),
+          static_cast<unsigned>(stats.walkMs));
   if (ok) clearLibraryIndexDirty();
   return ok;
 }

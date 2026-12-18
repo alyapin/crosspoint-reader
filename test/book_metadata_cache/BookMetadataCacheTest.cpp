@@ -150,3 +150,51 @@ TEST(BookMetadataCacheSizes, SpineIndexForSizeMatchesLinearScan) {
     }
   }
 }
+
+// The bulk read answers what getCumulativeSize() answers for every item, from one open.
+TEST(BookMetadataCacheSizes, BulkReadMatchesPerItemSizes) {
+  for (const int spineCount : {1, 100, 5000}) {
+    const std::vector<uint32_t> cumulative = buildBook(cacheDir(), spineCount);
+    BookMetadataCache cache(cacheDir());
+    ASSERT_TRUE(cache.load());
+    std::vector<uint32_t> sizes;
+    const int opens = Storage.readOpens;
+    ASSERT_TRUE(cache.readCumulativeSizes(sizes)) << spineCount;
+    EXPECT_EQ(Storage.readOpens - opens, 1) << spineCount;
+    EXPECT_EQ(sizes, cumulative) << spineCount;
+  }
+}
+
+// A book.bin cut short fails the bulk read with nothing half-filled, leaving the per-item path.
+TEST(BookMetadataCacheSizes, BulkReadOfTruncatedFileFailsEmpty) {
+  buildBook(cacheDir(), 100);
+  const std::string path = cacheDir() + "/book.bin";
+  std::ifstream in(path, std::ios::binary);
+  const std::string bytes((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+  const size_t href = bytes.find(chapterHref(64));
+  ASSERT_NE(href, std::string::npos);
+  BookMetadataCache cache(cacheDir());
+  ASSERT_TRUE(cache.load());
+  std::filesystem::resize_file(path, href + chapterHref(64).size());  // just before item 64's size
+  std::vector<uint32_t> sizes = {1, 2, 3};
+  EXPECT_FALSE(cache.readCumulativeSizes(sizes));
+  EXPECT_TRUE(sizes.empty());
+
+  BookMetadataCache unloaded(cacheDir());
+  EXPECT_FALSE(unloaded.readCumulativeSizes(sizes));
+  EXPECT_TRUE(sizes.empty());
+}
+
+// Below the fast-index threshold each TOC entry is matched by scanning the spine file;
+// the scan reads through a buffer and must still find every item, the last one included.
+TEST(BookMetadataCacheToc, SpineScanMatchesEveryTocEntry) {
+  for (const int spineCount : {1, 3, 150}) {
+    buildBook(cacheDir(), spineCount);
+    BookMetadataCache cache(cacheDir());
+    ASSERT_TRUE(cache.load());
+    ASSERT_EQ(cache.getTocCount(), spineCount);
+    for (int i = spineCount - 1; i >= 0; i--) {
+      EXPECT_EQ(cache.getTocEntry(i).spineIndex, i) << spineCount << " items, entry " << i;
+    }
+  }
+}

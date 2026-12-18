@@ -62,6 +62,9 @@ class BookMetadataCache {
   // SdFat's shared sector cache (one 512B transaction per 4-byte pod). One
   // wrapper serves whichever pass is active (spine, then toc).
   std::unique_ptr<serialization::BufferedFileWriter> passOut;
+  // Buffers the TOC pass's spine scans (one per TOC entry, below the fast-index
+  // threshold), which would otherwise be four small reads per spine item.
+  std::unique_ptr<serialization::BufferedFileReader> passIn;
 
   // Cumulative spine sizes stay in book.bin; RAM holds every SIZE_WINDOW-th one and one window.
   static constexpr int SIZE_WINDOW = 32;
@@ -125,6 +128,9 @@ class BookMetadataCache {
   // Cumulative byte size up to and including the given spine item (0 if out of range
   // or not loaded).
   uint32_t getCumulativeSize(int index) const;
+  // Every item's getCumulativeSize() in one sequential read of book.bin. False,
+  // with `out` empty, when the read fails or the book has no spine.
+  bool readCumulativeSizes(std::vector<uint32_t>& out) const;
   // First spine index whose cumulative size reaches `size` (-1 past the end or not loaded). Reads at most one window.
   int getSpineIndexForSize(uint32_t size) const;
   int getSpineCount() const { return spineCount; }

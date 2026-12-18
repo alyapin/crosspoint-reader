@@ -15,6 +15,7 @@
 #include <cstdio>
 
 #include "CrossPointSettings.h"
+#include "LibraryRowSlots.h"
 #include "MappedInputManager.h"
 #include "RecentBooksStore.h"
 #include "activities/util/ConfirmationActivity.h"
@@ -101,13 +102,13 @@ void LibraryListActivity::onEnter() {
   // Rebuild when the index is missing, invalid, or was built with the other
   // metadata mode. Otherwise entering the screen stays instant.
   const bool readMetadata = SETTINGS.libraryUseMetadata != 0;
-  const bool rebuildNeeded = library::isLibraryIndexDirty() || !index.open(library::libraryIndexPath()) ||
-                             index.header().metadataEnabled != readMetadata;
+  const bool rebuildNeeded =
+      library::isLibraryIndexDirty() || !openIndex() || index.header().metadataEnabled != readMetadata;
   if (rebuildNeeded) {
-    index.close();
+    closeIndex();
     GUI.drawPopup(renderer, tr(STR_LIBRARY_REBUILDING));
     rebuildIndex();
-    if (!index.open(library::libraryIndexPath())) LOG_ERR("LIB", "cannot open library index");
+    if (!openIndex()) LOG_ERR("LIB", "cannot open library index");
   }
   degraded = index.isOpen() && index.ranksDegraded();
   if (index.isOpen() && index.dedupDegraded()) {
@@ -122,8 +123,19 @@ void LibraryListActivity::onEnter() {
 }
 
 void LibraryListActivity::onExit() {
-  index.close();
+  closeIndex();
   Activity::onExit();
+}
+
+bool LibraryListActivity::openIndex() {
+  const bool ok = index.open(library::libraryIndexPath());
+  rowGeneration++;
+  return ok;
+}
+
+void LibraryListActivity::closeIndex() {
+  rowGeneration++;
+  index.close();
 }
 
 bool LibraryListActivity::rebuildIndex() {
@@ -198,6 +210,7 @@ void LibraryListActivity::refreshOverlap() {
     overlapRows[overlapCount++] = row;
   }
   std::sort(overlapRows, overlapRows + overlapCount);
+  rowGeneration++;
 }
 
 void LibraryListActivity::openSelectedBook() {
@@ -226,7 +239,7 @@ void LibraryListActivity::openSelectedBook() {
 // hold a file open at a time, and the reader is about to open files of its own.
 void LibraryListActivity::openBookByPath(const std::string& path) {
   app.clearTapFlash();
-  index.close();
+  closeIndex();
   onSelectBook(path);
 }
 
@@ -333,9 +346,9 @@ void LibraryListActivity::swipeDelete(const int entry) {
 void LibraryListActivity::promptRebuildIndex() {
   RenderLock lock(*this);
   GUI.drawPopup(renderer, tr(STR_LIBRARY_REBUILDING));
-  index.close();
+  closeIndex();
   rebuildIndex();
-  if (!index.open(library::libraryIndexPath())) LOG_ERR("LIB", "cannot open library index");
+  if (!openIndex()) LOG_ERR("LIB", "cannot open library index");
   resetAfterRebuild();
   requestUpdate(true);
 }
@@ -356,18 +369,18 @@ void LibraryListActivity::resetAfterRebuild() {
 
 void LibraryListActivity::promptRemoveRecentBook(const std::string& path, const std::string& title) {
   const bool reopenIndex = index.isOpen();
-  index.close();
+  closeIndex();
   auto confirmation = makeUniqueNoThrow<ConfirmationActivity>(renderer, mappedInput, tr(STR_REMOVE_FROM_RECENTS), title,
                                                               tr(STR_CANCEL), tr(STR_DELETE));
   if (!confirmation) {
     LOG_ERR("LIB", "OOM: recent removal confirmation");
-    if (reopenIndex && !index.open(library::libraryIndexPath())) LOG_ERR("LIB", "cannot reopen library index");
+    if (reopenIndex && !openIndex()) LOG_ERR("LIB", "cannot reopen library index");
     return;
   }
 
   startActivityForResult(std::move(confirmation), [this, path, reopenIndex](const ActivityResult& result) {
     swallowHeldReleases();
-    if (reopenIndex && !index.open(library::libraryIndexPath())) LOG_ERR("LIB", "cannot reopen library index");
+    if (reopenIndex && !openIndex()) LOG_ERR("LIB", "cannot reopen library index");
     if (!result.isCancelled && RECENT_BOOKS.removeByPath(path)) {
       resolvePinned();
       closeRouting();
@@ -402,12 +415,12 @@ void LibraryListActivity::promptDeleteBook(const int entry) {
 
 void LibraryListActivity::promptDeleteBookByPath(const std::string& path, const std::string& title) {
   // The dialog and the delete both want the card; reopen when we resume.
-  index.close();
+  closeIndex();
   auto confirmation = makeUniqueNoThrow<ConfirmationActivity>(renderer, mappedInput, tr(STR_DELETE_ITEM_CONFIRM), title,
                                                               tr(STR_CANCEL), tr(STR_DELETE));
   if (!confirmation) {
     LOG_ERR("LIB", "OOM: delete confirmation");
-    if (!index.open(library::libraryIndexPath())) LOG_ERR("LIB", "cannot reopen library index");
+    if (!openIndex()) LOG_ERR("LIB", "cannot reopen library index");
     return;
   }
 
@@ -425,7 +438,7 @@ void LibraryListActivity::promptDeleteBookByPath(const std::string& path, const 
         GUI.drawPopup(renderer, tr(STR_LIBRARY_REBUILDING));
         rebuildIndex();
       }
-      if (!index.open(library::libraryIndexPath())) LOG_ERR("LIB", "cannot reopen library index");
+      if (!openIndex()) LOG_ERR("LIB", "cannot reopen library index");
       if (!result.isCancelled) {
         resetAfterRebuild();
       }
@@ -626,6 +639,7 @@ void LibraryListActivity::restoreExpandedList() {
 // array is allocated once with the exact upper bound and fails back to an
 // explicit message rather than letting vector growth abort the firmware.
 void LibraryListActivity::applyFilter() {
+  const ScopedCleanup invalidateRows{[this] { rowGeneration++; }};
   groupsCollapsed = false;
   groupCount = 0;
   filtered.reset();
@@ -707,10 +721,12 @@ void LibraryListActivity::rebuildActionTrampoline(const fui::ActionEvent&, void*
 // Title and author for one entry, read straight from the index. Only ever
 // called for rows about to be drawn, so at most a screenful of strings exists
 // at once.
-bool LibraryListActivity::rowTextFor(const int entry, std::string& title, std::string& author, std::string* fileName) {
+bool LibraryListActivity::rowTextFor(const int entry, std::string& title, std::string& author, std::string* fileName,
+                                     uint32_t* initial) {
   title.clear();
   author.clear();
   if (fileName) fileName->clear();
+  if (initial) *initial = 0;
   if (entry < pinnedCount()) {
     const auto& books = RECENT_BOOKS.getBooks();
     if (entry < 0 || entry >= static_cast<int>(books.size())) return false;
@@ -728,10 +744,12 @@ bool LibraryListActivity::rowTextFor(const int entry, std::string& title, std::s
     // it has any, and with one spelling chosen per author across the library.
     // Re-parsing the name here would throw that away, and only works while the
     // name still looks like "Title - Author".
-    if (!index.readAuthor(record, author)) author.clear();
+    std::string name;
+    std::string& file = fileName ? *fileName : name;
+    index.readRowText(record, file, author, title);
     // The stored title when the book gave one, the filename otherwise.
-    if (!index.readTitle(record, title) || title.empty()) index.readName(record, title);
-    if (fileName) index.readName(record, *fileName);
+    if (title.empty()) title = file;
+    if (initial) *initial = library::foldedGroupInitial(std::string_view(record.fold, record.foldLen));
   }
   if (title.empty()) title = tr(STR_LIBRARY_UNKNOWN_TITLE);
   return true;
@@ -853,8 +871,7 @@ void LibraryListActivity::buildRows(UiScreen& screen) {
 
   // Keep one extra entry in the reusable window for a clipped trailing row.
   const size_t cap = static_cast<size_t>(nav.visibleRows > 0 ? nav.visibleRows : 1) + 1;
-  if (winTitles.size() < cap) winTitles.resize(cap);
-  if (winAuthors.size() < cap) winAuthors.resize(cap);
+  if (winRows.size() < cap) winRows.resize(cap);
   if (!groupsCollapsed && winHeaders.size() < cap) winHeaders.resize(cap);
   winItems.clear();
   if (winItems.capacity() < cap) winItems.reserve(cap);
@@ -862,15 +879,18 @@ void LibraryListActivity::buildRows(UiScreen& screen) {
   int rows = 0;
   int headers = 0;
   uint32_t previousInitial = 0;
-  std::string rowFile;
-  rowFile.reserve(128);
   // Capture this after syncTabListViewport(), which may clamp nav.top.
   const int windowStart = static_cast<int>(props.topIndex);
+  alignRowSlots(winRows, winRowsFirst, windowStart);
+  winRowsFirst = windowStart;
+  const uint32_t generation = rowGeneration;
   for (int entry = windowStart; entry < count && rows < static_cast<int>(cap); entry++) {
-    std::string& title = winTitles[static_cast<size_t>(rows)];
-    std::string& author = winAuthors[static_cast<size_t>(rows)];
+    RowSlot& slot = winRows[static_cast<size_t>(rows)];
+    std::string& title = slot.title;
+    std::string& author = slot.author;
     fui::ListItem item;
     if (groupsCollapsed) {
+      slot.entry = -1;
       const int bookEntry = groupStarts[entry];
       if (authorGrouped) {
         rowTextFor(bookEntry, title, author);
@@ -879,13 +899,18 @@ void LibraryListActivity::buildRows(UiScreen& screen) {
         formatInitialHeading(titleInitialFor(bookEntry), title);
       }
     } else {
-      if (!rowTextFor(entry, title, author, &rowFile)) continue;
+      if (slot.entry != entry || slot.generation != generation) {
+        slot.entry = -1;
+        if (!rowTextFor(entry, title, author, &slot.file, &slot.initial)) continue;
+        slot.entry = entry;
+        slot.generation = generation;
+      }
       uint32_t initial = 0;
       bool startsGroup = false;
       if (authorGrouped) {
-        startsGroup = rows == 0 || author != winAuthors[static_cast<size_t>(rows - 1)];
+        startsGroup = rows == 0 || author != winRows[static_cast<size_t>(rows - 1)].author;
       } else if (grouped) {
-        initial = titleInitialFor(entry);
+        initial = slot.initial;
         startsGroup = rows == 0 || initial != previousInitial;
         previousInitial = initial;
       }
@@ -902,8 +927,8 @@ void LibraryListActivity::buildRows(UiScreen& screen) {
 
     item.label = title.c_str();
     // Group headings stay bare; every book row gets its file-type icon.
-    if (!groupsCollapsed && !rowFile.empty()) {
-      item.icon = listIconFor(UITheme::getFileIcon(rowFile), setka::kSubtitleRowIcon);
+    if (!groupsCollapsed && !slot.file.empty()) {
+      item.icon = listIconFor(UITheme::getFileIcon(slot.file), setka::kSubtitleRowIcon);
     }
     item.actionValue = static_cast<int16_t>(entry);
     winItems.push_back(item);

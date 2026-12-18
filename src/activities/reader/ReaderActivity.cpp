@@ -184,8 +184,12 @@ void ReaderActivity::onExit() {
   }
 
   renderer.setOrientation(GfxRenderer::Orientation::Portrait);
-  APP_STATE.readerActivityLoadCount = 0;
-  APP_STATE.saveToFile();
+  // Every other state change is saved where it is made, so only a count left
+  // by the boot-time resume needs a write here.
+  if (APP_STATE.readerActivityLoadCount != 0) {
+    APP_STATE.readerActivityLoadCount = 0;
+    APP_STATE.saveToFile();
+  }
 
   endOfBookOptions.reset();
   endOfBookOptionsReady.store(false, std::memory_order_release);

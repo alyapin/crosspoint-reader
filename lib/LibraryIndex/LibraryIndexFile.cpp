@@ -45,6 +45,7 @@ bool LibraryIndexFile::openImpl(const char* path, const bool acceptStaleFold) {
 
 void LibraryIndexFile::close() {
   if (file.isOpen()) file.close();
+  rowBlob.reset();
   opened = false;
 }
 
@@ -225,6 +226,44 @@ bool LibraryIndexFile::readAuthor(const ClixRecord& record, std::string& out) {
 // book that never told us one, in which case the caller shows the filename.
 bool LibraryIndexFile::readTitle(const ClixRecord& record, std::string& out) {
   return readBlobField(record, 1, out) && !out.empty();
+}
+
+bool LibraryIndexFile::readRowText(const ClixRecord& record, std::string& name, std::string& author,
+                                   std::string& title) {
+  name.clear();
+  author.clear();
+  title.clear();
+  if (!opened || record.nameLen == 0) return false;
+  if (record.nameOff > head.nameLen || sizeof(uint64_t) > head.nameLen - record.nameOff ||
+      record.nameLen > head.nameLen - record.nameOff - sizeof(uint64_t))
+    return false;
+
+  constexpr size_t ROW_BLOB_BYTES = UINT8_MAX + 2 * (1 + UINT8_MAX);
+  if (!rowBlob) rowBlob = makeUniqueNoThrow<char[]>(ROW_BLOB_BYTES);
+  if (!rowBlob) {
+    if (!readAuthor(record, author)) author.clear();
+    if (!readTitle(record, title)) title.clear();
+    return readName(record, name);
+  }
+
+  const uint32_t start = record.nameOff + sizeof(uint64_t);
+  const size_t span = std::min<size_t>(head.nameLen - start, record.nameLen + 2 * (1 + UINT8_MAX));
+  const char* blob = rowBlob.get();
+  if (!readAt(head.nameStart + start, rowBlob.get(), span)) return false;
+  name.assign(blob, record.nameLen);
+
+  // The same bounds as readBlobField: a field that runs past the blob is absent.
+  size_t at = record.nameLen;
+  const auto field = [&](std::string& out) {
+    if (at >= span) return false;
+    const auto len = static_cast<uint8_t>(blob[at++]);
+    if (len > span - at) return false;
+    out.assign(blob + at, len);
+    at += len;
+    return true;
+  };
+  if (field(author)) field(title);
+  return true;
 }
 
 bool LibraryIndexFile::readSourceAuthor(const ClixRecord& record, std::string& out) {

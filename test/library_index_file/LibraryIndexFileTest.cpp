@@ -222,3 +222,56 @@ TEST(LibraryIndexFile, RejectsFolderRecordBeyondFolderBlob) {
   std::string path;
   EXPECT_FALSE(index.readPath(record, path));
 }
+
+TEST(LibraryIndexFile, ReadsRowTextInOneReadWithTheFieldReadersResults) {
+  library::ClixHeader header{};
+  std::memcpy(header.magic, library::CLIX_MAGIC, sizeof(header.magic));
+  header.formatVersion = library::CLIX_FORMAT_VERSION;
+  header.foldVersion = library::CLIX_FOLD_VERSION;
+  header.bookCount = 1;
+  // A blob with every field, one with an empty title, and one whose author
+  // length runs past the end of the names section.
+  const auto full = makeBlob(1, {'n', 'a', 'm', 'e', 2, 'a', 'u', 3, 't', 'i', 't', 0});
+  const auto noTitle = makeBlob(2, {'x', 1, 'a', 0});
+  const auto overrun = makeBlob(3, {'y', 'z', 200, 'a'});
+  std::vector<uint8_t> blob(full);
+  blob.insert(blob.end(), noTitle.begin(), noTitle.end());
+  blob.insert(blob.end(), overrun.begin(), overrun.end());
+  library::layoutSections(header, 0, blob.size());
+  std::vector<uint8_t> bytes(header.selfSize, 0);
+  std::memcpy(bytes.data(), &header, sizeof(header));
+  std::memcpy(bytes.data() + header.nameStart, blob.data(), blob.size());
+  Storage.setFile("/library.clx", std::move(bytes));
+
+  library::LibraryIndexFile index;
+  ASSERT_TRUE(index.open("/library.clx"));
+  const auto expectSame = [&](const uint32_t nameOff, const uint8_t nameLen) {
+    library::ClixRecord record{};
+    record.nameOff = nameOff;
+    record.nameLen = nameLen;
+    std::string name, author, title, oneName, oneAuthor, oneTitle;
+    const bool nameOk = index.readName(record, name);
+    if (!index.readAuthor(record, author)) author.clear();
+    if (!index.readTitle(record, title)) title.clear();
+    HalFile::reads = 0;
+    EXPECT_EQ(index.readRowText(record, oneName, oneAuthor, oneTitle), nameOk);
+    EXPECT_EQ(HalFile::reads, 1);
+    EXPECT_EQ(oneName, name);
+    EXPECT_EQ(oneAuthor, author);
+    EXPECT_EQ(oneTitle, title);
+  };
+  expectSame(0, 4);
+  expectSame(full.size(), 1);
+  expectSame(full.size() + noTitle.size(), 2);
+
+  library::ClixRecord record{};
+  record.nameLen = 4;
+  std::string name, author, title;
+  ASSERT_TRUE(index.readRowText(record, name, author, title));
+  EXPECT_EQ(name, "name");
+  EXPECT_EQ(author, "au");
+  EXPECT_EQ(title, "tit");
+  record.nameLen = 0;
+  EXPECT_FALSE(index.readRowText(record, name, author, title));
+  EXPECT_TRUE(name.empty() && author.empty() && title.empty());
+}

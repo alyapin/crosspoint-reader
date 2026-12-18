@@ -15,6 +15,7 @@
 #include <HalSystem.h>
 #include <HalTiltSensor.h>
 #include <I18n.h>
+#include <LibraryBuilder.h>
 #include <Logging.h>
 #include <SPI.h>
 #include <TrustedTime.h>
@@ -55,6 +56,7 @@
 #include "stats/ReadingStats.h"
 #include "util/BookProgress.h"
 #include "util/ButtonNavigator.h"
+#include "util/IdleIndexBuild.h"
 #include "util/LightSleep.h"
 #include "util/PerfTrace.h"
 #include "util/PluginEvents.h"
@@ -325,6 +327,43 @@ bool handleX4ProFrontlightDoubleClick() {
   lastX4ProPowerClickAt = 0;
   toggleFrontlight();
   return true;
+}
+
+// Present while an idle build runs. Found at a later attempt, it means one never
+// finished (a crash, a reset, a power cut), so idle builds wait until the
+// Library's own rebuild has cleared the stale index: a book that crashes the
+// metadata parser then cannot reboot the device again from Home.
+constexpr char IDLE_BUILD_MARK[] = "/.crosspoint/library.idlebuild";
+
+static IdleIndexBuild::Outcome rebuildStaleLibraryIndex() {
+  using Outcome = IdleIndexBuild::Outcome;
+  static bool markChecked = false;
+  if (!library::isLibraryIndexDirty()) {
+    if (!markChecked) Storage.remove(IDLE_BUILD_MARK);
+    markChecked = true;
+    return Outcome::NotNeeded;
+  }
+  if (!IdleIndexBuild::heapAllows(ESP.getFreeHeap(), ESP.getMaxAllocHeap()) || Storage.exists(IDLE_BUILD_MARK)) {
+    return Outcome::Deferred;
+  }
+  HalFile mark;
+  if (!Storage.openFileForWrite("MAIN", IDLE_BUILD_MARK, mark)) return Outcome::Failed;
+  mark.close();
+
+  // At the C3's 10 MHz idle clock one build step outlasts a click.
+  HalPowerManager::Lock fullSpeed;
+  library::BuildStats stats;
+  const bool built =
+      library::buildLibraryIndex("/", stats, SETTINGS.libraryUseMetadata != 0, [] { return gpio.rawInputActive(); });
+  Storage.remove(IDLE_BUILD_MARK);
+  if (!built) return stats.interrupted ? Outcome::Interrupted : Outcome::Failed;
+  if (stats.ranksDegraded) {
+    // Short of heap here; the Library's rebuild gets another try.
+    library::markLibraryIndexDirty();
+    return Outcome::Failed;
+  }
+  LOG_INF("MAIN", "library index rebuilt while idle");
+  return Outcome::Built;
 }
 
 // Bluetooth page turner (lib/BlePageTurner): what the module may ask of this firmware. The module
@@ -1220,6 +1259,20 @@ void loop() {
   const unsigned long activityStartTime = millis();
   activityManager.loop();
   const unsigned long activityDuration = millis() - activityStartTime;
+
+  // A stale library index is rebuilt while Home sits idle, so the next Library
+  // entry skips its blocking rebuild. The build stops when a button contact
+  // closes. Only on the X3/X4: rawInputActive() sees every button of their ADC
+  // ladder, while elsewhere a press or a tap during the build would be lost.
+  static IdleIndexBuild idleIndexBuild;
+  if (idleIndexBuild.due(
+          millis(), lastActivityTime,
+          gpio.isXteinkDevice() && WiFi.getMode() == WIFI_MODE_NULL && activityManager.isForegroundHomeShown())) {
+    RenderLock lock(RenderLock::Mode::Try);
+    if (lock.ownsLock() && !activityManager.isRenderQueued()) {
+      idleIndexBuild.record(lastActivityTime, rebuildStaleLibraryIndex());
+    }
+  }
 
   const unsigned long loopDuration = millis() - loopStartTime;
   if (loopDuration > maxLoopDuration) {

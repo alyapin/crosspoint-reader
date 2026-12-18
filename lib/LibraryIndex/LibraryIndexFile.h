@@ -10,6 +10,7 @@
 #include <HalStorage.h>
 
 #include <cstdint>
+#include <memory>
 #include <string>
 
 #include "LibraryFormat.h"
@@ -85,6 +86,9 @@ class LibraryIndexFile {
   // longer carries "Title - Author".
   bool readAuthor(const ClixRecord& record, std::string& out);
   bool readTitle(const ClixRecord& record, std::string& out);
+  // Name, author and title from one read of the name blob, with the same
+  // results as readName, readAuthor and readTitle. A shelf row needs all three.
+  bool readRowText(const ClixRecord& record, std::string& name, std::string& author, std::string& title);
   // Cleaned author spelling before the library-wide spelling vote. Empty is a
   // valid value, so success is independent of `out.empty()`.
   bool readSourceAuthor(const ClixRecord& record, std::string& out);
@@ -99,6 +103,9 @@ class LibraryIndexFile {
 
   HalFile file;
   ClixHeader head{};
+  // readRowText's buffer: the name and two length-prefixed fields, 767 bytes at
+  // most. Allocated on first use and released by close().
+  std::unique_ptr<char[]> rowBlob;
   bool opened = false;
   bool readFailed = false;
   ClixValidity lastValidity = ClixValidity::BadMagic;
