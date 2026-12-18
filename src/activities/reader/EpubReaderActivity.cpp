@@ -2377,29 +2377,26 @@ void EpubReaderActivity::renderContents(std::unique_ptr<Page> page, const int or
       renderer.endStripTarget();
     };
 
-    constexpr size_t PLANE_BUF_HEADROOM = 60000;
-    constexpr size_t PLANE_BUF_MAX_ALLOC_RESERVE = 16 * 1024;
     struct PlaneBuf {
       HalMemory::PsramBuffer psram;
       std::unique_ptr<uint8_t[]> internal;
       uint8_t* get() const { return psram ? psram.get() : internal.get(); }
       explicit operator bool() const { return get() != nullptr; }
     };
-    // With PSRAM, planes come from PSRAM only: an internal fallback would take ~48 KB from BLE and later renders.
     const auto allocPlaneBuf = [planeBytes] {
       PlaneBuf buf;
-      const auto psram = HalMemory::getPsramHeap();
-      const bool hasPsram = psram.totalBytes > 0;
-      const auto heap = hasPsram ? psram : HalMemory::getInternalHeap();
-      if (heap.freeBytes < planeBytes + PLANE_BUF_HEADROOM ||
-          heap.largestBlockBytes < planeBytes + PLANE_BUF_MAX_ALLOC_RESERVE) {
-        return buf;
-      }
-      if (hasPsram) {
-        buf.psram = HalMemory::allocatePsram(planeBytes);
-      } else {
+#if BOARD_HAS_PSRAM
+      // PSRAM only: an internal fallback would take ~48 KB from BLE and later renders. Null means strips.
+      buf.psram = HalMemory::allocatePsram(planeBytes);
+#else
+      constexpr size_t PLANE_BUF_HEADROOM = 60000;
+      constexpr size_t PLANE_BUF_MAX_ALLOC_RESERVE = 16 * 1024;
+      const auto heap = HalMemory::getInternalHeap();
+      if (heap.freeBytes >= planeBytes + PLANE_BUF_HEADROOM &&
+          heap.largestBlockBytes >= planeBytes + PLANE_BUF_MAX_ALLOC_RESERVE) {
         buf.internal = makeUniqueNoThrow<uint8_t[]>(planeBytes);
       }
+#endif
       return buf;
     };
     auto lsbPlaneBuf = overlapRefresh ? allocPlaneBuf() : PlaneBuf{};

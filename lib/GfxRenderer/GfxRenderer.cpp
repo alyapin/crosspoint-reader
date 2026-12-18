@@ -1791,10 +1791,13 @@ int GfxRenderer::textInkLeftReach(const int fontId, const int8_t tracking) const
     if (fontIt == fontMap.end() || sdCardFonts_.count(id) != 0 || ttfFonts_.count(id) != 0) return -1;
     for (uint8_t style = EpdFontFamily::REGULAR; style <= EpdFontFamily::BOLD_ITALIC; style++) {
       const EpdFontData* data = fontIt->second.getData(static_cast<EpdFontFamily::Style>(style));
-      const auto cached = std::find_if(inkLeftReachCache_.begin(), inkLeftReachCache_.end(),
+      const auto cachedEnd = inkLeftReachCache_.begin() + inkLeftReachCached_;
+      const auto cached = std::find_if(inkLeftReachCache_.begin(), cachedEnd,
                                        [data](const auto& entry) { return entry.first == data; });
-      const int faceReach = cached != inkLeftReachCache_.end() ? cached->second : EpdFont(data).inkLeftReach();
-      if (cached == inkLeftReachCache_.end()) inkLeftReachCache_.emplace_back(data, faceReach);
+      const int faceReach = cached != cachedEnd ? cached->second : EpdFont(data).inkLeftReach();
+      if (cached == cachedEnd && inkLeftReachCached_ < inkLeftReachCache_.size()) {
+        inkLeftReachCache_[inkLeftReachCached_++] = {data, faceReach};
+      }
       if (faceReach < 0) return -1;
       reach = std::max(reach, faceReach);
     }

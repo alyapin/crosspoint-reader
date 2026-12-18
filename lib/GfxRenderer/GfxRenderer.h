@@ -94,8 +94,10 @@ class GfxRenderer {
   mutable int _stripY0 = 0;
   mutable int _stripRows = 0;
   mutable bool _stripActive = false;
-  // EpdFont::inkLeftReach() per built-in face, filled on first use.
-  mutable std::vector<std::pair<const EpdFontData*, int>> inkLeftReachCache_;
+  // EpdFont::inkLeftReach() per built-in face, filled on first use; fixed so the gray pass never allocates.
+  // The 16 reader faces fit; faces past it are recomputed on each call.
+  mutable std::array<std::pair<const EpdFontData*, int>, 24> inkLeftReachCache_{};
+  mutable uint8_t inkLeftReachCached_ = 0;
   mutable int clipLeft_ = 0;
   mutable int clipTop_ = 0;
   mutable int clipRight_ = 32767;
