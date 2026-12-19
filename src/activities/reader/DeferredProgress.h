@@ -31,7 +31,10 @@ class DeferredProgress {
   void flush(Write&& write) {
     if (!pending) return;
     const ProgressRecord record = *pending;
-    if (!write(record)) return;
+    if (!write(record)) {
+      forgetSaved();
+      return;
+    }
     pending.reset();
     savedSpine = record.spine;
     savedPage = record.page;
@@ -40,6 +43,10 @@ class DeferredProgress {
 
   // The current position was written directly; the pending one is older.
   void supersede() { pending.reset(); }
+
+  // After any failed write: ProgressFile removes the old file before its rename, so the position last
+  // written may be gone and must be written again even when its page is drawn again.
+  void forgetSaved() { savedSpine = savedPage = savedPageCount = -1; }
 
  private:
   std::optional<ProgressRecord> pending;
