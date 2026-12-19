@@ -67,6 +67,7 @@
 #include "stats/ReadingStats.h"
 #include "util/BookmarkUtil.h"
 #include "util/ButtonNavigator.h"
+#include "util/DictionaryRegistry.h"
 #include "util/PerfTrace.h"
 #include "util/ScreenshotUtil.h"
 
@@ -363,11 +364,12 @@ void EpubReaderActivity::openReaderMenu() {
   // pagination buffers; chapterPosition() covers that with the cached position.
   const ChapterPosition position = chapterPosition();
   const int bookProgressPercent = bookPercentFor(position);
+  const bool hasDictionary = !dictionaryFolder().empty();
 
   startActivityForResult(std::make_unique<EpubReaderMenuActivity>(
                              renderer, mappedInput, epub->getTitle(), position.displayPage(), position.totalPages,
                              bookProgressPercent, SETTINGS.orientation, !currentPageFootnotes.empty(),
-                             !cachedBookmarks.empty(), CLIPPINGS.hasClippings(), selectedMenuAction),
+                             !cachedBookmarks.empty(), CLIPPINGS.hasClippings(), hasDictionary, selectedMenuAction),
                          [this](const ActivityResult& result) {
                            const auto& menu = std::get<MenuResult>(result.data);
 
@@ -570,8 +572,17 @@ void EpubReaderActivity::bookPagerTick() {
   }
 }
 
+// Auto mode scans the SD card, so resolve once per setting value while the book is open.
+const std::string& EpubReaderActivity::dictionaryFolder() {
+  if (dictionarySetting != SETTINGS.dictionaryName) {
+    dictionarySetting = SETTINGS.dictionaryName;
+    resolvedDictionary = DictionaryRegistry::folderForBook(SETTINGS.dictionaryName, epub->getLanguage());
+  }
+  return resolvedDictionary;
+}
+
 void EpubReaderActivity::openDictionaryWordSelect() {
-  if (SETTINGS.dictionaryName[0] == '\0') {
+  if (dictionaryFolder().empty()) {
     showDictionaryMessage = true;
     dictionaryMessageTime = millis();
     requestUpdate();
@@ -663,6 +674,12 @@ void EpubReaderActivity::startClipSelection(const int initialX, const int initia
       return;
     }
     if (clipping.action == ClippingResult::Action::Lookup) {
+      if (dictionaryFolder().empty()) {
+        showDictionaryMessage = true;
+        dictionaryMessageTime = millis();
+        requestUpdate();
+        return;
+      }
       auto page = section ? section->loadPage(section->currentPage) : nullptr;
       if (!page) {
         LOG_ERR("CLIP", "Failed to load lookup page");
@@ -671,9 +688,9 @@ void EpubReaderActivity::startClipSelection(const int initialX, const int initia
       }
       int top, right, bottom, left;
       renderer.getOrientedViewableTRBL(&top, &right, &bottom, &left);
-      auto lookup = makeUniqueNoThrow<DictionaryWordSelectActivity>(renderer, mappedInput, std::move(page),
-                                                                    left + SETTINGS.screenMargin,
-                                                                    top + SETTINGS.screenMargin, clipping.text);
+      auto lookup = makeUniqueNoThrow<DictionaryWordSelectActivity>(
+          renderer, mappedInput, std::move(page), left + SETTINGS.screenMargin, top + SETTINGS.screenMargin,
+          dictionaryFolder(), clipping.text);
       if (!lookup) {
         LOG_ERR("CLIP", "OOM: dictionary lookup activity");
         requestUpdate();
@@ -2226,7 +2243,8 @@ void EpubReaderActivity::renderBook() {
   }
 
   if (showDictionaryMessage) {
-    GUI.drawPopup(renderer, tr(STR_DICT_NO_DICT_SET));
+    GUI.drawPopup(renderer, strcmp(SETTINGS.dictionaryName, DictionaryRegistry::AUTO) == 0 ? tr(STR_DICT_NO_LANG_MATCH)
+                                                                                           : tr(STR_DICT_NO_DICT_SET));
   }
 
   // Glyphs of a damaged .cpfont draw as blanks; say why, once per loaded font.
@@ -3467,7 +3485,7 @@ void EpubReaderActivity::applyReaderTextSettings() {
 void EpubReaderActivity::buildMoreActions() {
   using MA = EpubReaderMenuActivity::MenuAction;
   EpubReaderMenuActivity::buildMenuItems(moreItems, !currentPageFootnotes.empty(), !cachedBookmarks.empty(),
-                                         CLIPPINGS.hasClippings());
+                                         CLIPPINGS.hasClippings(), !dictionaryFolder().empty());
   moreItems.erase(std::remove_if(moreItems.begin(), moreItems.end(),
                                  [](const auto& item) {
                                    return item.action == MA::SELECT_CHAPTER || item.action == MA::TEXT_SETTINGS;
