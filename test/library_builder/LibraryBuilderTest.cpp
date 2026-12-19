@@ -293,6 +293,35 @@ TEST_F(LibraryBuilderTest, StopAtAnyPollKeepsPreviousIndexAndDirtyMarker) {
   EXPECT_GT(stopPoints, 10);
 }
 
+// The builder's own yields are where a short click can begin and end unseen.
+TEST_F(LibraryBuilderTest, StopIsPolledBetweenServiceYields) {
+  static unsigned lastDelays, maxGap;
+  // One shared author, distinct authors and unknown authors each take their own
+  // path through the author passes.
+  for (const int authors : {0, 1, 2}) {
+    SCOPED_TRACE(authors);
+    fake::reset();
+    bookMetadata.clear();
+    for (unsigned i = 0; i < 1024; i++) {
+      const std::string path = numbered("/d", i % 16) + numbered("/book", i) + ".epub";
+      fake::add(path, std::to_string(i));
+      bookMetadata[path].author = authors == 0 ? "Writer" : authors == 1 ? numbered("Writer ", i) : "Unknown";
+    }
+    ASSERT_TRUE(buildLibraryIndex("/", stats, true));
+    fake::add("/new.epub");
+    ASSERT_TRUE(markLibraryIndexDirty());
+    fake::resetIoCounters();
+    lastDelays = maxGap = 0;
+    ASSERT_TRUE(buildLibraryIndex("/", stats, true, [] {
+      maxGap = std::max(maxGap, fake::delays - lastDelays);
+      lastDelays = fake::delays;
+      return false;
+    }));
+    EXPECT_EQ(stats.books, 1025);
+    EXPECT_LE(std::max(maxGap, fake::delays - lastDelays), 4u);
+  }
+}
+
 TEST_F(LibraryBuilderTest, StagingAndIndexWritesAreBatched) {
   fake::reset();
   for (unsigned i = 0; i < 128; i++) fake::add("/book" + numbered("", i) + ".txt");
