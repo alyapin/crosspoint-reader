@@ -38,6 +38,10 @@ class Hyphenator {
   // Provide a publication-level language hint (e.g. "en", "en-US", "ru") used to select hyphenation rules.
   static void setPreferredLanguage(const std::string& lang);
 
+  // Primary subtag of a BCP-47 or ISO 639-2 tag, lowercased, with three-letter codes
+  // mapped to two-letter ones ("en-US" -> "en", "RUS" -> "ru"). Empty for an empty tag.
+  static std::string primaryLanguage(const std::string& langTag);
+
  private:
   static const LanguageHyphenator* cachedHyphenator_;
 };

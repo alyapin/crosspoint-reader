@@ -17,11 +17,12 @@ class DictionaryWordSelectActivity final : public Activity {
  public:
   explicit DictionaryWordSelectActivity(GfxRenderer& renderer, MappedInputManager& mappedInput,
                                         std::unique_ptr<Page> page, int marginLeft, int marginTop,
-                                        std::string lookupText = {})
+                                        std::string dictionaryFolder, std::string lookupText = {})
       : Activity("DictionaryWordSelect", renderer, mappedInput),
         page(std::move(page)),
         marginLeft(marginLeft),
         marginTop(marginTop),
+        dictionaryFolder(std::move(dictionaryFolder)),
         lookupText(std::move(lookupText)) {}
 
   void onEnter() override;
@@ -38,6 +39,7 @@ class DictionaryWordSelectActivity final : public Activity {
   const int marginTop;
   int fontId = 0;
 
+  std::string dictionaryFolder;
   std::string lookupText;
   bool lookupPending = false;
   Dictionary dict;

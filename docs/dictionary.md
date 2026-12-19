@@ -22,9 +22,19 @@ Not supported: dictionaries with 64-bit index offsets (`idxoffsetbits=64` in the
 
 1. Copy your dictionary folder(s) to `/dictionaries/` on the SD card — one dictionary per folder, e.g. `/dictionaries/webster/webster.idx` + `webster.dict.dz`. A hidden `/.dictionaries/` folder (dot-prefixed) works the same way, for keeping it out of the file browser.
 2. Open **Settings → Reader → Dictionary** on the device.
-3. Select a dictionary from the list, or **None** to disable lookups.
+3. Select a dictionary from the list, **Auto** to pick one by each book's language, or **None** to disable lookups.
 
 The Dictionary setting only appears when at least one usable dictionary folder exists. Folders containing more than one dictionary (multiple `.idx` stems) are skipped as ambiguous.
+
+With **Auto**, a book uses the dictionary whose folder name starts with the book's language code, followed by `-`, `_`, a space or the end of the name, in any letter case. The code comes from the EPUB's `dc:language` (an FB2 book's `<lang>`); the region is dropped and common three-letter codes are reduced to two letters, so `ru-RU` and `rus` both mean `ru`, and `es-419` and `spa` both mean `es`. For Russian, English and Spanish books:
+
+```
+/dictionaries/ru-ozhegov/
+/dictionaries/en-webster/
+/dictionaries/es-wiktionary/
+```
+
+`en-ru mueller` and `es_en` match too, but `estonian` does not match `es`. When several folders match, the first in alphabetical order is used. A book with no language, or with no matching folder, has no lookups, as with **None**.
 
 ## Looking Up Words and Phrases
 

@@ -1,7 +1,9 @@
 #include "DictionaryRegistry.h"
 
+#include <Epub/hyphenation/Hyphenator.h>
 #include <HalStorage.h>
 #include <Logging.h>
+#include <strings.h>
 
 #include <algorithm>
 #include <cstring>
@@ -108,6 +110,25 @@ bool resolveBasePath(const char* folderName, std::string& basePathOut) {
     return true;
   }
   return false;
+}
+
+bool matchesLanguage(const std::string& folderName, const std::string& language) {
+  const size_t n = language.size();
+  if (n == 0 || folderName.size() < n || strncasecmp(folderName.c_str(), language.c_str(), n) != 0) return false;
+  return folderName.size() == n || folderName[n] == '-' || folderName[n] == '_' || folderName[n] == ' ';
+}
+
+std::string folderForBook(const char* setting, const std::string& bookLanguage) {
+  if (strcmp(setting, AUTO) != 0) return setting;
+  const std::string language = Hyphenator::primaryLanguage(bookLanguage);
+  if (language.empty()) return {};
+  std::vector<DictionaryEntry> dictionaries;
+  discover(dictionaries);
+  for (const auto& d : dictionaries) {
+    if (matchesLanguage(d.name, language)) return d.name;
+  }
+  LOG_DBG("DREG", "No dictionary for language '%s'", language.c_str());
+  return {};
 }
 
 }  // namespace DictionaryRegistry
