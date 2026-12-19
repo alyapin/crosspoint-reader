@@ -77,8 +77,10 @@ void endRender(const uint32_t saveStartMs) {
 
 void flush() {
   if (!ring || ring->size() == 0 || writeFailed) return;
+  char head[sizeof(CSV_HEADER)] = "";
+  Storage.readFileToBuffer(CSV_PATH, head, sizeof(head));
   HalFile file = Storage.open(CSV_PATH, O_WRONLY | O_CREAT | O_APPEND);
-  if (file && rotateDue(file.fileSize(), repairAt)) {
+  if (file && rotateDue(file.fileSize(), repairAt, head)) {
     file.close();
     Storage.remove(OLD_CSV_PATH);
     Storage.rename(CSV_PATH, OLD_CSV_PATH);

@@ -245,6 +245,31 @@ TEST(PerfTraceAppend, PendingCutHoldsRotation) {
   EXPECT_TRUE(perftrace::rotateDue(file.fileSize(), repairAt));
 }
 
+// A perf.csv begun by a build with fewer columns is rotated out, so every row in perf.csv matches the header.
+TEST(PerfTraceAppend, OlderHeaderRotatesOut) {
+  // flush() reads the head with readFileToBuffer(CSV_PATH, head, sizeof(CSV_HEADER)).
+  const auto head = [](const FakeFile& f) { return f.data.substr(0, sizeof(perftrace::CSV_HEADER) - 1); };
+  Ring<4> ring;
+  size_t repairAt = perftrace::NO_REPAIR;
+  FakeFile file;
+  file.data =
+      "kind,input_ms,start_ms,load,prewarm,bw,display,wait,gray,gray_show,cleanup,save,glass,mode,mhz\n"
+      "turn,1000,1012,9,31,48,40,410,95,230,39,22,900,fast,160\n";
+  ASSERT_TRUE(perftrace::rotateDue(file.fileSize(), repairAt, head(file).c_str()));
+  file = FakeFile{};  // renamed to perf.old.csv; a fresh perf.csv opens
+  EXPECT_FALSE(perftrace::rotateDue(file.fileSize(), repairAt, head(file).c_str()));
+
+  ring.push(rowAt(1));
+  ring.push(rowAt(2));
+  ASSERT_TRUE(perftrace::appendRows(file, ring, repairAt));
+  EXPECT_FALSE(perftrace::rotateDue(file.fileSize(), repairAt, head(file).c_str()));
+  EXPECT_EQ(file.data.rfind(perftrace::CSV_HEADER, 0), 0u);
+  EXPECT_EQ(lines(file.data), 3u);
+  for (size_t start = 0, end; (end = file.data.find('\n', start)) != std::string::npos; start = end + 1) {
+    EXPECT_EQ(commas(file.data.substr(start, end - start)), commas(perftrace::CSV_HEADER));
+  }
+}
+
 TEST(PerfTraceInput, TurnPublishesItsPress) {
   TurnInput input;
   input.queued(100, true);
