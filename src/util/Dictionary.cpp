@@ -800,26 +800,38 @@ bool Dictionary::lookup(const char* word, std::string& definitionOut, std::strin
     searchFailed = idxReadError;
 
     // The index sorts non-ASCII bytes raw, so a capital or an ё/е swap is a probe of its own.
+    // е -> ё goes one position at a time, so it is skipped for text with many е to bound the searches.
+    constexpr size_t kMaxYoProbes = 4;
     const std::string lower = lowerWord(cleaned);
+    size_t yeCount = 0;
+    for (size_t at = lower.find(kYe); at != std::string::npos; at = lower.find(kYe, at + 2)) yeCount++;
     std::string variant;
-    const auto probe = [&](const std::string& form) {
+    const auto probe = [&](const std::string& form, bool synonyms) {
       if (!group.empty() || group.lowMemory()) return;
       bool readError = false;
-      locateAll(session, form.c_str(), group, &readError);
+      if (synonyms) {
+        locateSynonyms(session, form.c_str(), group, &readError);
+      } else {
+        locateAll(session, form.c_str(), group, &readError);
+      }
       searchFailed = searchFailed || readError;
     };
-    if (lower != cleaned) probe(lower);
-    if (lower.find(kYo) != std::string::npos) {
-      variant = lower;
-      for (size_t at = variant.find(kYo); at != std::string::npos; at = variant.find(kYo, at))
-        variant.replace(at, 2, kYe);
-      probe(variant);
-    }
-    for (size_t at = lower.find(kYe); at != std::string::npos; at = lower.find(kYe, at + 2)) {
-      variant = lower;
-      variant.replace(at, 2, kYo);
-      probe(variant);
-    }
+    const auto probeForms = [&](bool synonyms) {
+      if (lower != cleaned) probe(lower, synonyms);
+      if (lower.find(kYo) != std::string::npos) {
+        variant = lower;
+        for (size_t at = variant.find(kYo); at != std::string::npos; at = variant.find(kYo, at))
+          variant.replace(at, 2, kYe);
+        probe(variant, synonyms);
+      }
+      if (yeCount > kMaxYoProbes) return;
+      for (size_t at = lower.find(kYe); at != std::string::npos; at = lower.find(kYe, at + 2)) {
+        variant = lower;
+        variant.replace(at, 2, kYo);
+        probe(variant, synonyms);
+      }
+    };
+    probeForms(false);
     if (!group.empty() && !group.lowMemory()) matchedHeadwordOut = group.front().headword.get();
 
     // Dictionary-authored synonyms (alternate spellings, irregular forms) take
@@ -828,10 +840,7 @@ bool Dictionary::lookup(const char* word, std::string& definitionOut, std::strin
       bool synonymReadError = false;
       locateSynonyms(session, cleaned.c_str(), group, &synonymReadError);
       searchFailed = searchFailed || synonymReadError;
-      if (group.empty() && !group.lowMemory() && lower != cleaned) {
-        locateSynonyms(session, lower.c_str(), group, &synonymReadError);
-        searchFailed = searchFailed || synonymReadError;
-      }
+      probeForms(true);
       // A synonym maps to other headwords, so the title bar shows the word the
       // reader looked up; the headword of each entry labels its definition.
       if (!group.empty() && !group.lowMemory()) {

@@ -36,10 +36,11 @@ void appendBe32(std::string& out, uint32_t v) {
 }
 
 // Writes /dictionaries/<name>/<name>.{ifo,idx,dict[,syn]}. Each definition is "def:<headword>". Filler
-// entries give the .qidx several samples, so lookups go through a real bisect.
+// entries give the .qidx several samples, so lookups go through a real bisect. Without them every
+// search seeks the .idx (or .syn) exactly once.
 void writeDictionary(const std::string& name, std::vector<std::string> headwords,
-                     const std::vector<std::pair<std::string, std::string>>& synonyms = {}) {
-  for (int i = 0; i < 300; i++) {
+                     const std::vector<std::pair<std::string, std::string>>& synonyms = {}, int fillers = 300) {
+  for (int i = 0; i < fillers; i++) {
     headwords.push_back("filler" + std::to_string(i));
     headwords.push_back("\xD0\xB6" + std::to_string(i));  // ж
   }
@@ -149,6 +150,30 @@ TEST_F(DictionaryLookup, SynonymMatchesLowercasedForm) {
   const Lookup hit = lookup("syn", "Книгами");
   EXPECT_TRUE(hit.found);
   EXPECT_NE(hit.definition.find("def:книга"), std::string::npos);
+}
+
+TEST_F(DictionaryLookup, SynonymMatchesYoAndYeForms) {
+  writeDictionary("synyo", {"ёлка", "еж"}, {{"ёлками", "ёлка"}, {"ежами", "еж"}});
+
+  EXPECT_NE(lookup("synyo", "елками").definition.find("def:ёлка"), std::string::npos);
+  EXPECT_NE(lookup("synyo", "Елками").definition.find("def:ёлка"), std::string::npos);
+  EXPECT_NE(lookup("synyo", "Ёжами").definition.find("def:еж"), std::string::npos);
+}
+
+TEST_F(DictionaryLookup, YeToYoProbesAreCapped) {
+  writeDictionary("cap", {"книга"}, {{"книгами", "книга"}}, 0);
+  const std::string idx = "/dictionaries/cap/cap.idx";
+  const std::string syn = "/dictionaries/cap/cap.syn";
+
+  // Six е: exact and lowercase forms only, in the .idx and again in the .syn.
+  EXPECT_FALSE(lookup("cap", "Переселенческое").found);
+  EXPECT_EQ(Storage.seeks(idx), 2);
+  EXPECT_EQ(Storage.seeks(syn), 2);
+
+  // Four е: each also gets an е -> ё probe.
+  EXPECT_FALSE(lookup("cap", "Перешеек").found);
+  EXPECT_EQ(Storage.seeks(idx), 2 + 6);
+  EXPECT_EQ(Storage.seeks(syn), 2 + 6);
 }
 
 TEST_F(DictionaryLookup, MissIsNotFound) {
