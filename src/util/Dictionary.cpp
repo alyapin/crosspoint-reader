@@ -72,6 +72,16 @@ bool isWordByte(unsigned char c) { return c >= 0x80 || std::isalnum(c) != 0; }
 constexpr char kYo[] = "\xD1\x91";  // ё
 constexpr char kYe[] = "\xD0\xB5";  // е
 
+// One-codepoint Cyrillic case mappings, U+0400-052F; other codepoints are returned unchanged.
+uint32_t lowerCyrillic(uint32_t cp) {
+  if (cp >= 0x400 && cp <= 0x40F) return cp + 0x50;
+  if (cp >= 0x410 && cp <= 0x42F) return cp + 0x20;
+  if (cp == 0x4C0) return 0x4CF;
+  if (cp >= 0x4C1 && cp <= 0x4CE) return cp % 2 == 1 ? cp + 1 : cp;
+  const bool paired = (cp >= 0x460 && cp <= 0x481) || (cp >= 0x48A && cp <= 0x4BF) || (cp >= 0x4D0 && cp <= 0x52F);
+  return paired && cp % 2 == 0 ? cp + 1 : cp;
+}
+
 // Lowercase Latin and Cyrillic letters. Never longer than the input; other bytes are copied as is.
 std::string lowerWord(const std::string& word) {
   std::string out;
@@ -80,8 +90,7 @@ std::string lowerWord(const std::string& word) {
   while (*p) {
     const unsigned char* start = p;
     const uint32_t cp = utf8NextCodepoint(&p);
-    uint32_t lower = toLowerCyrillic(toLowerLatin(cp));
-    if (lower >= 0x400 && lower <= 0x40F) lower += 0x50;
+    const uint32_t lower = lowerCyrillic(toLowerLatin(cp));
     if (lower == cp) {
       out.append(reinterpret_cast<const char*>(start), p - start);
     } else {
@@ -800,11 +809,15 @@ bool Dictionary::lookup(const char* word, std::string& definitionOut, std::strin
     searchFailed = idxReadError;
 
     // The index sorts non-ASCII bytes raw, so a capital or an ё/е swap is a probe of its own.
-    // е -> ё goes one position at a time, so it is skipped for text with many е to bound the searches.
-    constexpr size_t kMaxYoProbes = 4;
+    // е -> ё tries every non-empty set of е positions, so it is skipped for text with many е.
+    constexpr size_t kMaxYe = 4;
     const std::string lower = lowerWord(cleaned);
+    size_t yeAt[kMaxYe];
     size_t yeCount = 0;
-    for (size_t at = lower.find(kYe); at != std::string::npos; at = lower.find(kYe, at + 2)) yeCount++;
+    for (size_t at = lower.find(kYe); at != std::string::npos; at = lower.find(kYe, at + 2)) {
+      if (yeCount < kMaxYe) yeAt[yeCount] = at;
+      yeCount++;
+    }
     std::string variant;
     const auto probe = [&](const std::string& form, bool synonyms) {
       if (!group.empty() || group.lowMemory()) return;
@@ -824,10 +837,12 @@ bool Dictionary::lookup(const char* word, std::string& definitionOut, std::strin
           variant.replace(at, 2, kYe);
         probe(variant, synonyms);
       }
-      if (yeCount > kMaxYoProbes) return;
-      for (size_t at = lower.find(kYe); at != std::string::npos; at = lower.find(kYe, at + 2)) {
+      if (yeCount > kMaxYe) return;
+      for (uint32_t set = 1; set < (1u << yeCount); set++) {
         variant = lower;
-        variant.replace(at, 2, kYo);
+        for (size_t i = 0; i < yeCount; i++) {
+          if (set & (1u << i)) variant.replace(yeAt[i], 2, kYo);
+        }
         probe(variant, synonyms);
       }
     };

@@ -451,8 +451,8 @@ int main() {
 dictionary_source = (ROOT / "src/util/Dictionary.cpp").read_text()
 lookup_methods = "\n".join(re.findall(r"^constexpr char kY[eo]\[\].*$", dictionary_source, re.M) + [
     block(dictionary_source, name) for name in (
-        "std::string lowerWord", "std::string Dictionary::cleanWord", "void Dictionary::stemVariants",
-        "bool Dictionary::lookup")
+        "uint32_t lowerCyrillic", "std::string lowerWord", "std::string Dictionary::cleanWord",
+        "void Dictionary::stemVariants", "bool Dictionary::lookup")
 ])
 lookup_harness = r'''
 #include <algorithm>

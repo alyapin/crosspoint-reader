@@ -113,6 +113,21 @@ TEST_F(DictionaryLookup, CapitalizedWordFindsLowercaseHeadword) {
   EXPECT_EQ(lookup("lower", "Їжак").definition, "def:їжак");
 }
 
+TEST_F(DictionaryLookup, CapitalCyrillicLettersOutsideRussian) {
+  writeDictionary("cyr", {"ґанок", "єнот", "қала", "әке", "үй", "өзен", "ѣда", "ӏа", "ӂок", "ԑа"});
+
+  EXPECT_EQ(lookup("cyr", "Ґанок").definition, "def:ґанок");  // Ukrainian, U+048A-04BF pairs
+  EXPECT_EQ(lookup("cyr", "Єнот").definition, "def:єнот");    // U+0400-040F
+  EXPECT_EQ(lookup("cyr", "Қала").definition, "def:қала");    // Kazakh
+  EXPECT_EQ(lookup("cyr", "ӘКЕ").definition, "def:әке");      // Kazakh, U+04D0-052F pairs
+  EXPECT_EQ(lookup("cyr", "Үй").definition, "def:үй");        // Kazakh
+  EXPECT_EQ(lookup("cyr", "Өзен").definition, "def:өзен");    // Kazakh
+  EXPECT_EQ(lookup("cyr", "Ѣда").definition, "def:ѣда");      // U+0460-0481 pairs
+  EXPECT_EQ(lookup("cyr", "Ӏа").definition, "def:ӏа");        // U+04C0 -> U+04CF
+  EXPECT_EQ(lookup("cyr", "Ӂок").definition, "def:ӂок");      // U+04C1-04CE, odd capitals
+  EXPECT_EQ(lookup("cyr", "Ԑа").definition, "def:ԑа");        // Cyrillic Supplement
+}
+
 TEST_F(DictionaryLookup, YoInTheBookFindsYeHeadword) {
   writeDictionary("ye", {"елка", "еще"});
 
@@ -130,6 +145,14 @@ TEST_F(DictionaryLookup, YeInTheBookFindsYoHeadword) {
   EXPECT_EQ(hit.definition, "def:ёлка");
   EXPECT_EQ(lookup("yo", "Елка").definition, "def:ёлка");
   EXPECT_EQ(lookup("yo", "Еще").definition, "def:ещё");
+}
+
+TEST_F(DictionaryLookup, SeveralYoInOneWord) {
+  writeDictionary("yo2", {"трёхзвёздочный", "четырёхзвёздочного"}, {{"трёхзвёздочными", "трёхзвёздочный"}});
+
+  EXPECT_EQ(lookup("yo2", "Трехзвездочный").definition, "def:трёхзвёздочный");
+  EXPECT_EQ(lookup("yo2", "четырехзвездочного").definition, "def:четырёхзвёздочного");
+  EXPECT_NE(lookup("yo2", "трехзвездочными").definition.find("def:трёхзвёздочный"), std::string::npos);
 }
 
 TEST_F(DictionaryLookup, ExactFormComesFirst) {
@@ -170,10 +193,10 @@ TEST_F(DictionaryLookup, YeToYoProbesAreCapped) {
   EXPECT_EQ(Storage.seeks(idx), 2);
   EXPECT_EQ(Storage.seeks(syn), 2);
 
-  // Four е: each also gets an е -> ё probe.
+  // Four е: every non-empty set of them is also tried as ё, 15 probes.
   EXPECT_FALSE(lookup("cap", "Перешеек").found);
-  EXPECT_EQ(Storage.seeks(idx), 2 + 6);
-  EXPECT_EQ(Storage.seeks(syn), 2 + 6);
+  EXPECT_EQ(Storage.seeks(idx), 2 + 17);
+  EXPECT_EQ(Storage.seeks(syn), 2 + 17);
 }
 
 TEST_F(DictionaryLookup, MissIsNotFound) {
