@@ -12,6 +12,7 @@
 #include <cstring>
 
 #include "../../lib/Epub/Epub/CjkBreaks.h"
+#include "../../lib/Epub/Epub/hyphenation/HyphenationCommon.h"
 #include "DictZip.h"
 #include "DictionaryRegistry.h"
 #include "StringUtils.h"
@@ -67,6 +68,37 @@ uint32_t readBe32(const uint8_t* p) {
 // Word characters for cleaning: ASCII alphanumerics plus any UTF-8
 // continuation/lead byte, so accented words keep their edges.
 bool isWordByte(unsigned char c) { return c >= 0x80 || std::isalnum(c) != 0; }
+
+constexpr char kYo[] = "\xD1\x91";  // ё
+constexpr char kYe[] = "\xD0\xB5";  // е
+
+// One-codepoint Cyrillic case mappings, U+0400-052F; other codepoints are returned unchanged.
+uint32_t lowerCyrillic(uint32_t cp) {
+  if (cp >= 0x400 && cp <= 0x40F) return cp + 0x50;
+  if (cp >= 0x410 && cp <= 0x42F) return cp + 0x20;
+  if (cp == 0x4C0) return 0x4CF;
+  if (cp >= 0x4C1 && cp <= 0x4CE) return cp % 2 == 1 ? cp + 1 : cp;
+  const bool paired = (cp >= 0x460 && cp <= 0x481) || (cp >= 0x48A && cp <= 0x4BF) || (cp >= 0x4D0 && cp <= 0x52F);
+  return paired && cp % 2 == 0 ? cp + 1 : cp;
+}
+
+// Lowercase Latin and Cyrillic letters. Never longer than the input; other bytes are copied as is.
+std::string lowerWord(const std::string& word) {
+  std::string out;
+  out.reserve(word.size());
+  const auto* p = reinterpret_cast<const unsigned char*>(word.c_str());
+  while (*p) {
+    const unsigned char* start = p;
+    const uint32_t cp = utf8NextCodepoint(&p);
+    const uint32_t lower = lowerCyrillic(toLowerLatin(cp));
+    if (lower == cp) {
+      out.append(reinterpret_cast<const char*>(start), p - start);
+    } else {
+      utf8AppendCodepoint(lower, out);
+    }
+  }
+  return out;
+}
 
 // Facts read from the .ifo at open time. Only the first 2KB is scanned — .ifo
 // headers are tiny and both keys always appear early when present.
@@ -734,10 +766,10 @@ bool Dictionary::lookup(const char* word, std::string& definitionOut, std::strin
     if (outResult) *outResult = r;
   };
   setResult(LookupResult::NotFound);
-  // cleanWord plus three stem variants can retain five input-sized buffers,
-  // including growth of a concatenated variant. Keep the viewer intact on OOM.
+  // cleanWord, its lowercase and ё/е forms plus three stem variants can retain seven
+  // input-sized buffers, including growth of a concatenated variant. Keep the viewer intact on OOM.
   const size_t wordBytes = word ? strlen(word) + 1 : 1;
-  const size_t workingBytes = 5 * wordBytes + 6 * sizeof(std::string) + DEFINITION_HEAP_HEADROOM_BYTES;
+  const size_t workingBytes = 7 * wordBytes + 6 * sizeof(std::string) + DEFINITION_HEAP_HEADROOM_BYTES;
   const auto heap = HalMemory::getDefaultHeap();
   if (heap.freeBytes < workingBytes || heap.largestBlockBytes < 2 * wordBytes) {
     LOG_ERR("DICT", "Low heap for lookup (%u byte working set)", static_cast<unsigned>(workingBytes));
@@ -775,6 +807,46 @@ bool Dictionary::lookup(const char* word, std::string& definitionOut, std::strin
     bool idxReadError = false;
     locateAll(session, cleaned.c_str(), group, &idxReadError);
     searchFailed = idxReadError;
+
+    // The index sorts non-ASCII bytes raw, so a capital or an ё/е swap is a probe of its own.
+    // е -> ё tries every non-empty set of е positions, so it is skipped for text with many е.
+    constexpr size_t kMaxYe = 4;
+    const std::string lower = lowerWord(cleaned);
+    size_t yeAt[kMaxYe];
+    size_t yeCount = 0;
+    for (size_t at = lower.find(kYe); at != std::string::npos; at = lower.find(kYe, at + 2)) {
+      if (yeCount < kMaxYe) yeAt[yeCount] = at;
+      yeCount++;
+    }
+    std::string variant;
+    const auto probe = [&](const std::string& form, bool synonyms) {
+      if (!group.empty() || group.lowMemory()) return;
+      bool readError = false;
+      if (synonyms) {
+        locateSynonyms(session, form.c_str(), group, &readError);
+      } else {
+        locateAll(session, form.c_str(), group, &readError);
+      }
+      searchFailed = searchFailed || readError;
+    };
+    const auto probeForms = [&](bool synonyms) {
+      if (lower != cleaned) probe(lower, synonyms);
+      if (lower.find(kYo) != std::string::npos) {
+        variant = lower;
+        for (size_t at = variant.find(kYo); at != std::string::npos; at = variant.find(kYo, at))
+          variant.replace(at, 2, kYe);
+        probe(variant, synonyms);
+      }
+      if (yeCount > kMaxYe) return;
+      for (uint32_t set = 1; set < (1u << yeCount); set++) {
+        variant = lower;
+        for (size_t i = 0; i < yeCount; i++) {
+          if (set & (1u << i)) variant.replace(yeAt[i], 2, kYo);
+        }
+        probe(variant, synonyms);
+      }
+    };
+    probeForms(false);
     if (!group.empty() && !group.lowMemory()) matchedHeadwordOut = group.front().headword.get();
 
     // Dictionary-authored synonyms (alternate spellings, irregular forms) take
@@ -783,6 +855,7 @@ bool Dictionary::lookup(const char* word, std::string& definitionOut, std::strin
       bool synonymReadError = false;
       locateSynonyms(session, cleaned.c_str(), group, &synonymReadError);
       searchFailed = searchFailed || synonymReadError;
+      probeForms(true);
       // A synonym maps to other headwords, so the title bar shows the word the
       // reader looked up; the headword of each entry labels its definition.
       if (!group.empty() && !group.lowMemory()) {
