@@ -1,5 +1,6 @@
 #include <HalDisplay.h>
 #include <HalGPIO.h>
+#include <Logging.h>
 
 // Global HalDisplay instance
 HalDisplay display;
@@ -12,6 +13,13 @@ HalDisplay::~HalDisplay() {}
 
 HalDisplay::Controller HalDisplay::getController() const { return BoardConfig::ACTIVE.displayController; }
 
+const char* HalDisplay::controllerName() const {
+  static constexpr const char* NAMES[] = {"SSD1677", "?",      "UC8253", "ED2208", "LgfxEpd",
+                                          "IT8951",  "UC8279", "UC8179", "UC8279C"};
+  const size_t i = static_cast<size_t>(getController());
+  return i < sizeof(NAMES) / sizeof(NAMES[0]) ? NAMES[i] : "?";
+}
+
 void HalDisplay::begin(bool seamless) {
   // Set X3-specific panel mode before initializing.
   if (gpio.deviceIsX3()) {
@@ -19,6 +27,7 @@ void HalDisplay::begin(bool seamless) {
   }
 
   einkDisplay.begin();
+  LOG_INF("DISP", "Controller %s, SPI %lu Hz", controllerName(), static_cast<unsigned long>(einkDisplay.spiHz()));
 
   if (seamless) {
     // Defuse the SDK's X3 _x3InitialFullSyncsRemaining counter (no-op on X4)

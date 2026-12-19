@@ -7,6 +7,8 @@ class HalDisplay {
  public:
   using Controller = BoardConfig::DisplayController;
   Controller getController() const;
+  const char* controllerName() const;
+  uint32_t spiHz() const { return einkDisplay.spiHz(); }
 
   using GrayscaleMode = freeink::GrayscaleMode;
   using GrayscaleCapabilities = freeink::GrayscaleCapabilities;

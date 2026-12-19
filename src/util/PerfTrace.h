@@ -18,6 +18,8 @@ struct Row {
   Kind kind = Kind::Turn;
   bool half = false;  // HALF refresh asked for, else FAST
   uint16_t mhz = 0;
+  uint16_t spiMhz = 0;
+  const char* panel = "";
   uint32_t inputMs = 0;  // press committed; open: reader entered; wake: boot
   uint32_t startMs = 0;  // render start
   uint32_t glassMs = 0;  // the page's last waveform done
@@ -27,18 +29,18 @@ struct Row {
 };
 
 inline constexpr char CSV_HEADER[] =
-    "kind,input_ms,start_ms,load,prewarm,bw,display,wait,gray,gray_show,cleanup,save,glass,mode,mhz\n";
+    "kind,input_ms,start_ms,load,prewarm,bw,display,wait,gray,gray_show,cleanup,save,glass,mode,mhz,spi_mhz,panel\n";
 
 // One CSV line with its newline; the length written, 0 when it does not fit.
 inline size_t formatRow(char* buf, const size_t size, const Row& r) {
   static constexpr const char* KINDS[] = {"turn", "open", "wake"};
   const uint32_t glass = r.glassMs >= r.inputMs ? r.glassMs - r.inputMs : 0;
-  const int n =
-      snprintf(buf, size,
-               "%s,%" PRIu32 ",%" PRIu32 ",%" PRIu32 ",%" PRIu32 ",%" PRIu32 ",%" PRIu32 ",%" PRIu32 ",%" PRIu32
-               ",%" PRIu32 ",%" PRIu32 ",%" PRIu32 ",%" PRIu32 ",%s,%u\n",
-               KINDS[static_cast<uint8_t>(r.kind)], r.inputMs, r.startMs, r.load, r.prewarm, r.bw, r.display, r.wait,
-               r.gray, r.grayShow, r.cleanup, r.save, glass, r.half ? "half" : "fast", static_cast<unsigned>(r.mhz));
+  const int n = snprintf(buf, size,
+                         "%s,%" PRIu32 ",%" PRIu32 ",%" PRIu32 ",%" PRIu32 ",%" PRIu32 ",%" PRIu32 ",%" PRIu32
+                         ",%" PRIu32 ",%" PRIu32 ",%" PRIu32 ",%" PRIu32 ",%" PRIu32 ",%s,%u,%u,%s\n",
+                         KINDS[static_cast<uint8_t>(r.kind)], r.inputMs, r.startMs, r.load, r.prewarm, r.bw, r.display,
+                         r.wait, r.gray, r.grayShow, r.cleanup, r.save, glass, r.half ? "half" : "fast",
+                         static_cast<unsigned>(r.mhz), static_cast<unsigned>(r.spiMhz), r.panel);
   return n > 0 && static_cast<size_t>(n) < size ? static_cast<size_t>(n) : 0;
 }
 
@@ -95,7 +97,7 @@ bool appendRows(File& file, Ring<N>& ring, size_t& repairAt) {
     return false;
   };
   if (complete == 0 && !put(CSV_HEADER, sizeof(CSV_HEADER) - 1)) return false;
-  char line[160];
+  char line[192];
   while (const Row* row = ring.front()) {
     const size_t n = formatRow(line, sizeof(line), *row);
     if (n != 0 && !put(line, n)) return false;

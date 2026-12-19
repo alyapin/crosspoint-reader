@@ -1,6 +1,7 @@
 #include "PerfTrace.h"
 
 #include <Arduino.h>
+#include <HalDisplay.h>
 #include <HalStorage.h>
 #include <Logging.h>
 #include <Memory.h>
@@ -50,6 +51,8 @@ void beginRender() {
   current.startMs = millis();
 #ifndef SIMULATOR
   current.mhz = getCpuFrequencyMhz();
+  current.spiMhz = display.spiHz() / 1000000;
+  current.panel = display.controllerName();
 #endif
 }
 

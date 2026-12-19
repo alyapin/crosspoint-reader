@@ -19,7 +19,7 @@ Row rowAt(const uint32_t inputMs) {
 }
 
 std::string format(const Row& r) {
-  char buf[160];
+  char buf[192];
   const size_t n = perftrace::formatRow(buf, sizeof(buf), r);
   return std::string(buf, n);
 }
@@ -91,6 +91,8 @@ TEST(PerfTraceCsv, TurnRow) {
   r.kind = Kind::Turn;
   r.half = false;
   r.mhz = 160;
+  r.spiMhz = 16;
+  r.panel = "SSD1677";
   r.inputMs = 1000;
   r.startMs = 1012;
   r.load = 9;
@@ -103,7 +105,7 @@ TEST(PerfTraceCsv, TurnRow) {
   r.cleanup = 39;
   r.save = 22;
   r.glassMs = 1900;
-  EXPECT_EQ(format(r), "turn,1000,1012,9,31,48,40,410,95,230,39,22,900,fast,160\n");
+  EXPECT_EQ(format(r), "turn,1000,1012,9,31,48,40,410,95,230,39,22,900,fast,160,16,SSD1677\n");
 }
 
 // Open rows count from reader entry, wake rows from boot (0).
@@ -114,10 +116,10 @@ TEST(PerfTraceCsv, OpenAndWakeRows) {
   r.inputMs = 5000;
   r.startMs = 5600;
   r.glassMs = 7300;
-  EXPECT_EQ(format(r), "open,5000,5600,0,0,0,0,0,0,0,0,0,2300,half,0\n");
+  EXPECT_EQ(format(r), "open,5000,5600,0,0,0,0,0,0,0,0,0,2300,half,0,0,\n");
   r.kind = Kind::Wake;
   r.inputMs = 0;
-  EXPECT_EQ(format(r), "wake,0,5600,0,0,0,0,0,0,0,0,0,7300,half,0\n");
+  EXPECT_EQ(format(r), "wake,0,5600,0,0,0,0,0,0,0,0,0,7300,half,0,0,\n");
 }
 
 TEST(PerfTraceCsv, RowMatchesHeader) {
@@ -126,7 +128,8 @@ TEST(PerfTraceCsv, RowMatchesHeader) {
   r.startMs = UINT32_MAX;
   r.glassMs = UINT32_MAX;
   r.load = r.prewarm = r.bw = r.display = r.wait = r.gray = r.grayShow = r.cleanup = r.save = UINT32_MAX;
-  r.mhz = UINT16_MAX;
+  r.mhz = r.spiMhz = UINT16_MAX;
+  r.panel = "UC8279C";
   const std::string line = format(r);
   ASSERT_FALSE(line.empty());
   EXPECT_EQ(line.back(), '\n');
@@ -138,7 +141,7 @@ TEST(PerfTraceCsv, GlassNeverNegative) {
   Row r;
   r.inputMs = 2000;
   r.glassMs = 1500;
-  EXPECT_EQ(format(r), "turn,2000,0,0,0,0,0,0,0,0,0,0,0,fast,0\n");
+  EXPECT_EQ(format(r), "turn,2000,0,0,0,0,0,0,0,0,0,0,0,fast,0,0,\n");
 }
 
 TEST(PerfTraceCsv, TooSmallBufferWritesNothing) {
