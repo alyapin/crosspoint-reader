@@ -2311,7 +2311,10 @@ bool EpubReaderActivity::saveProgress(int spineIndex, int currentPage, int pageC
                  ? currentPageVisibleOffset
                  : section->getVisibleTextOffsetForPage(static_cast<uint16_t>(currentPage));
   }
-  if (!writeProgress({spineIndex, currentPage, pageCount, offset})) return false;
+  if (!writeProgress({spineIndex, currentPage, pageCount, offset})) {
+    progressWrite.forgetSaved();
+    return false;
+  }
   progressWrite.supersede();
   return true;
 }

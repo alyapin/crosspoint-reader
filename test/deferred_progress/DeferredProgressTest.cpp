@@ -1,6 +1,7 @@
 #include <gtest/gtest.h>
 
 #include <functional>
+#include <optional>
 #include <vector>
 
 #include "activities/reader/DeferredProgress.h"
@@ -12,6 +13,20 @@ struct Writer {
   bool operator()(const ProgressRecord& record) {
     written.push_back(record);
     return ok;
+  }
+};
+
+// progress.bin as ProgressFile::writeAtomic leaves it: a failed rename comes after the old file is removed.
+struct Card {
+  std::optional<ProgressRecord> file;
+  bool renameFails = false;
+  bool operator()(const ProgressRecord& record) {
+    if (renameFails) {
+      file.reset();
+      return false;
+    }
+    file = record;
+    return true;
   }
 };
 
@@ -121,17 +136,30 @@ TEST(DeferredProgress, BackToTheWrittenPageDropsTheNewerOne) {
   EXPECT_EQ(writer.written.size(), 1u);
 }
 
-TEST(DeferredProgress, BackToTheWrittenPageDropsAFailedNewerOne) {
+TEST(DeferredProgress, BackToTheWrittenPageAfterAFailedRenameRestoresIt) {
+  DeferredProgress progress;
+  Card card;
+  progress.noteShown(at(2, 5), 10);
+  progress.flush(std::ref(card));
+  card.renameFails = true;
+  progress.noteShown(at(2, 6), 10);
+  progress.flush(std::ref(card));
+  card.renameFails = false;
+  progress.noteShown(at(2, 5), 10);
+  // Exit or sleep.
+  progress.flush(std::ref(card));
+  ASSERT_TRUE(card.file.has_value());
+  EXPECT_EQ(card.file->page, 5);
+}
+
+TEST(DeferredProgress, FailedDirectWriteRewritesTheWrittenPage) {
   DeferredProgress progress;
   Writer writer;
   progress.noteShown(at(2, 5), 10);
   progress.flush(std::ref(writer));
-  writer.ok = false;
-  progress.noteShown(at(2, 6), 10);
-  progress.flush(std::ref(writer));
-  writer.ok = true;
+  progress.forgetSaved();
   progress.noteShown(at(2, 5), 10);
   progress.flush(std::ref(writer));
   ASSERT_EQ(writer.written.size(), 2u);
-  EXPECT_EQ(writer.written.back().page, 6);
+  EXPECT_EQ(writer.written[1].page, 5);
 }
