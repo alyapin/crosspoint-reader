@@ -353,8 +353,14 @@ static IdleIndexBuild::Outcome rebuildStaleLibraryIndex() {
   // At the C3's 10 MHz idle clock one build step outlasts a click.
   HalPowerManager::Lock fullSpeed;
   library::BuildStats stats;
-  const bool built =
-      library::buildLibraryIndex("/", stats, SETTINGS.libraryUseMetadata != 0, [] { return gpio.rawInputActive(); });
+  const bool built = library::buildLibraryIndex("/", stats, SETTINGS.libraryUseMetadata != 0, [] {
+#ifdef SIMULATOR
+    // The simulator's HAL stands in for lib/hal and has no latch.
+    return gpio.rawInputActive();
+#else
+    return gpio.latchRawInput();
+#endif
+  });
   Storage.remove(IDLE_BUILD_MARK);
   if (!built) return stats.interrupted ? Outcome::Interrupted : Outcome::Failed;
   if (stats.ranksDegraded) {

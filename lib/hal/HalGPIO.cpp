@@ -122,6 +122,11 @@ void HalGPIO::begin() {
 
 void HalGPIO::update() {
   inputMgr.update();
+  uint8_t pressed = 0;
+  for (uint8_t button = 0; button <= BTN_POWER; button++) {
+    if (inputMgr.isPressed(button)) pressed |= 1u << button;
+  }
+  latchedClicks = buttonLatch.settle(pressed, inputMgr.isDebouncePending());
   const uint8_t pageButtons = inputMgr.capacitivePageButtonMask();
   capacitivePagePressed = (pageButtons & ~previousCapacitivePageButtons) != 0;
   previousCapacitivePageButtons = pageButtons;
@@ -138,13 +143,17 @@ void HalGPIO::prepareForDeepSleep() {
   if (!inputMgr.prepareForDeepSleep()) LOG_ERR("GPIO", "Failed to put touch controller to sleep");
 }
 
-bool HalGPIO::wasPressed(uint8_t buttonIndex) const { return inputMgr.wasPressed(buttonIndex); }
+bool HalGPIO::wasPressed(uint8_t buttonIndex) const {
+  return inputMgr.wasPressed(buttonIndex) || (latchedClicks & (1u << buttonIndex));
+}
 
-bool HalGPIO::wasAnyPressed() const { return inputMgr.wasAnyPressed(); }
+bool HalGPIO::wasAnyPressed() const { return inputMgr.wasAnyPressed() || latchedClicks != 0; }
 
-bool HalGPIO::wasReleased(uint8_t buttonIndex) const { return inputMgr.wasReleased(buttonIndex); }
+bool HalGPIO::wasReleased(uint8_t buttonIndex) const {
+  return inputMgr.wasReleased(buttonIndex) || (latchedClicks & (1u << buttonIndex));
+}
 
-bool HalGPIO::wasAnyReleased() const { return inputMgr.wasAnyReleased(); }
+bool HalGPIO::wasAnyReleased() const { return inputMgr.wasAnyReleased() || latchedClicks != 0; }
 
 bool HalGPIO::rawInputActive() {
   if (inputMgr.isPowerButtonPhysicallyPressed()) return true;
@@ -165,7 +174,25 @@ bool HalGPIO::rawInputActive() {
   return (g1.raw >= 0 && g1.raw < kIdleRailMin) || (g2.raw >= 0 && g2.raw < kIdleRailMin);
 }
 
-unsigned long HalGPIO::getHeldTime() const { return inputMgr.getHeldTime(); }
+uint8_t HalGPIO::rawButtons() {
+  InputManager::ButtonAdcSample g1{}, g2{};
+  inputMgr.readButtonAdc(g1, g2);
+  uint8_t buttons = inputMgr.isPowerButtonPhysicallyPressed() ? 1u << BTN_POWER : 0;
+  if (g1.button >= 0) buttons |= 1u << g1.button;
+  if (g2.button >= 0) buttons |= 1u << g2.button;
+  return buttons;
+}
+
+bool HalGPIO::latchRawInput() {
+  if (!rawInputActive()) return false;
+  const uint8_t first = rawButtons();
+  delay(6);  // past InputManager's 5 ms debounce
+  buttonLatch.latch(first, rawButtons());
+  return true;
+}
+
+// A latched click reports no hold.
+unsigned long HalGPIO::getHeldTime() const { return latchedClicks != 0 ? 0 : inputMgr.getHeldTime(); }
 
 unsigned long HalGPIO::getPowerButtonHeldTime() const { return inputMgr.getPowerButtonHeldTime(); }
 
