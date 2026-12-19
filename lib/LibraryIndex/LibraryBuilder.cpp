@@ -668,6 +668,12 @@ bool emitIndex(const char* folderStagePath, WalkState& st, const uint16_t* order
     }
     return true;
   };
+  // readStageAt()'s stop poll, for the loops that never read the stage.
+  const auto service = [&serviceUnits, &ioFailed, &st] {
+    serviceBuilder(serviceUnits);
+    if (!ioFailed && (*st.stop)()) ioFailed = true;
+    return !ioFailed;
+  };
 
   // Header placeholder; rewritten below once the sorts have run.
   put(&header, sizeof(header));
@@ -682,13 +688,13 @@ bool emitIndex(const char* folderStagePath, WalkState& st, const uint16_t* order
       // huge unsigned length.
       int got = 0;
       while ((got = folders.read(buf, sizeof(buf))) > 0) {
-        serviceBuilder(serviceUnits);
+        if (!service()) break;
         put(buf, static_cast<size_t>(got));
         copied += static_cast<uint32_t>(got);
       }
       if (got < 0) ioFailed = true;
       folders.close();
-      if (copied != st.folderBytes) {
+      if (copied != st.folderBytes && !stats.interrupted) {
         LOG_ERR("LIBIDX", "folder stage truncated: read %u of %u bytes", static_cast<unsigned>(copied),
                 static_cast<unsigned>(st.folderBytes));
         ioFailed = true;
@@ -703,7 +709,7 @@ bool emitIndex(const char* folderStagePath, WalkState& st, const uint16_t* order
   }
   padTo(header.recordStart);
   if (ioFailed) {
-    LOG_ERR("LIBIDX", "emit failed while copying the folder stage");
+    if (!stats.interrupted) LOG_ERR("LIBIDX", "emit failed while copying the folder stage");
     outBuffer.flush();
     stage.close();
     out.close();
@@ -768,7 +774,7 @@ bool emitIndex(const char* folderStagePath, WalkState& st, const uint16_t* order
   }
   if (canonicalFrom) {
     for (uint16_t i = 0; i < n; i++) {
-      serviceBuilder(serviceUnits);
+      if (!service()) break;
       canonicalFrom[i] = i;
     }
     spellingScratch = makeUniqueNoThrow<SpellingSlot[]>(MAX_AUTHOR_SPELLINGS);
@@ -783,11 +789,11 @@ bool emitIndex(const char* folderStagePath, WalkState& st, const uint16_t* order
   if (!ioFailed && canonicalFrom && spellingScratch && authorSort && n > 1) {
     uint16_t runStart = 0;
     while (runStart < n) {
-      serviceBuilder(serviceUnits);
+      if (!service()) break;
       uint16_t runEnd = runStart + 1;
       while (runEnd < n &&
              memcmp(authorSort[runEnd].key, authorSort[runStart].key, sizeof(authorSort[runStart].key)) == 0) {
-        serviceBuilder(serviceUnits);
+        if (!service()) break;
         runEnd++;
       }
       // A run of one has nothing to reconcile, and the unknown-author run (key
@@ -856,7 +862,7 @@ bool emitIndex(const char* folderStagePath, WalkState& st, const uint16_t* order
           }
         }
         for (uint16_t a = runStart; a < runEnd; a++) {
-          serviceBuilder(serviceUnits);
+          if (!service()) break;
           canonicalFrom[authorSort[a].ordinal] = bestOrdinal;
         }
       }
@@ -959,7 +965,7 @@ bool emitIndex(const char* folderStagePath, WalkState& st, const uint16_t* order
     // Without sorting, preserve walk order by mapping each staging ordinal back
     // to its position in the title-ordered record section.
     for (uint16_t i = 0; i < n; i++) {
-      serviceBuilder(serviceUnits);
+      if (!service()) break;
       arrivalOrder[order[i]] = i;
     }
     LOG_INF("LIBIDX", "%u books: sort allocation unavailable; index kept in walk order", static_cast<unsigned>(n));
@@ -1019,12 +1025,12 @@ bool emitIndex(const char* folderStagePath, WalkState& st, const uint16_t* order
   padTo(header.permStart);
 
   for (uint16_t k = 0; k < n; k++) {
-    serviceBuilder(serviceUnits);
+    if (!service()) break;
     const uint16_t ordinal = authorSort ? authorSort[k].ordinal : k;
     put(&ordinal, sizeof(ordinal));
   }
   for (uint16_t k = 0; k < n; k++) {
-    serviceBuilder(serviceUnits);
+    if (!service()) break;
     const uint16_t ordinal = arrivalOrder[k];
     put(&ordinal, sizeof(ordinal));
   }
@@ -1350,6 +1356,7 @@ bool buildLibraryIndex(const char* rootPath, BuildStats& stats, const bool readM
     }
     for (uint16_t q = 0; q < priorCount; q++) {
       serviceBuilder(serviceUnits);
+      if (stop()) break;
       if (priorList && !priorMatched(priorList[q])) stats.removed++;
     }
   }
@@ -1380,6 +1387,7 @@ bool buildLibraryIndex(const char* rootPath, BuildStats& stats, const bool readM
   }
   for (uint16_t i = 0; i < st.books; i++) {
     serviceBuilder(serviceUnits);
+    if (stop()) break;
     order[i] = i;
   }
 
@@ -1426,6 +1434,7 @@ bool buildLibraryIndex(const char* rootPath, BuildStats& stats, const bool readM
       delay(1);
       for (uint16_t i = 0; i < st.books; i++) {
         serviceBuilder(serviceUnits);
+        if (stop()) break;
         order[i] = keys[i].ordinal;
       }
     } else {
@@ -1437,7 +1446,9 @@ bool buildLibraryIndex(const char* rootPath, BuildStats& stats, const bool readM
   LOG_DBG("LIBIDX", "phase title order: %ums", static_cast<unsigned>(millis() - titleStartMs));
 
   [[maybe_unused]] const uint32_t emitStartMs = millis();
+  // A stop latched by the loops above ends the build here.
   const bool ok =
+      !stats.interrupted &&
       emitIndex(folderStagePath.c_str(), st, order.get(), resolvedFirstSeen.get(), coreSortsAvailable, stats);
   LOG_DBG("LIBIDX", "phase author/orders/emit: %ums", static_cast<unsigned>(millis() - emitStartMs));
   Storage.remove(STAGE_PATH);

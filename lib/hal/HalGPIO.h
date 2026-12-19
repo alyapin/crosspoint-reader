@@ -3,6 +3,8 @@
 #include <Arduino.h>
 #include <InputManager.h>
 
+#include "ButtonLatch.h"
+
 // Display SPI pins (custom pins for XteinkX4, not hardware SPI defaults)
 #define EPD_SCLK 8   // SPI Clock
 #define EPD_MOSI 10  // SPI MOSI (Master Out Slave In)
@@ -47,6 +49,11 @@ class HalGPIO {
   bool usbStateChanged = false;
   uint8_t previousCapacitivePageButtons = 0;
   bool capacitivePagePressed = false;
+  ButtonLatch buttonLatch;
+  uint8_t latchedClicks = 0;
+
+  uint8_t rawButtons();
+  uint8_t committedButtons() const;
 
  public:
   enum class DeviceType : uint8_t { X4, X3 };
@@ -87,6 +94,10 @@ class HalGPIO {
   // state.
   // Cheap enough to call every few ms.
   bool rawInputActive();
+  // rawInputActive() for work that blocks the loop until the first contact. A
+  // ladder or power button found closed is latched (see ButtonLatch), so the
+  // next update() reports it even if it opened before the loop resumed.
+  bool latchRawInput();
   // True while a button or the screen is down, or a button change still waits
   // for its second debounce sample.
   bool isInputHeld();
