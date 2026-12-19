@@ -22,9 +22,19 @@ Not supported: dictionaries with 64-bit index offsets (`idxoffsetbits=64` in the
 
 1. Copy your dictionary folder(s) to `/dictionaries/` on the SD card — one dictionary per folder, e.g. `/dictionaries/webster/webster.idx` + `webster.dict.dz`. A hidden `/.dictionaries/` folder (dot-prefixed) works the same way, for keeping it out of the file browser.
 2. Open **Settings → Reader → Dictionary** on the device.
-3. Select a dictionary from the list, or **None** to disable lookups.
+3. Select a dictionary from the list, **Auto** to pick one by each book's language, or **None** to disable lookups.
 
 The Dictionary setting only appears when at least one usable dictionary folder exists. Folders containing more than one dictionary (multiple `.idx` stems) are skipped as ambiguous.
+
+With **Auto**, a book uses the dictionary whose folder name starts with the book's language code, followed by `-`, `_`, a space or the end of the name, in any letter case. The code comes from the EPUB's `dc:language` (an FB2 book's `<lang>`); the region is dropped and common three-letter codes are reduced to two letters, so `ru-RU` and `rus` both mean `ru`, and `es-419` and `spa` both mean `es`. For Russian, English and Spanish books:
+
+```
+/dictionaries/ru-ozhegov/
+/dictionaries/en-webster/
+/dictionaries/es-wiktionary/
+```
+
+`en-ru mueller` and `es_en` match too, but `estonian` does not match `es`. When several folders match, the first in alphabetical order is used. A book with no language, or with no matching folder, has no lookups, as with **None**.
 
 ## Looking Up Words and Phrases
 
@@ -51,7 +61,7 @@ On the very first lookup with a dictionary (and again whenever the `.idx` or `.s
 
 ### How Lookup Works
 
-1. **Direct match** — the word or phrase is searched as-is (case-insensitive) in the dictionary index. Leading and trailing punctuation and whitespace are stripped automatically. Multi-word phrases match dictionary entries containing spaces (such as idioms, phrasal verbs, or compound terms). An index may list the same headword more than once (one entry per part of speech, for example); every entry it lists is shown, each labelled with its headword.
+1. **Direct match** — the word or phrase is searched as-is (case-insensitive) in the dictionary index. Leading and trailing punctuation and whitespace are stripped automatically. A capitalized Cyrillic or accented Latin word also finds its lowercase headword (`Книга` finds `книга`; an exact match such as `Москва` comes first), and `ё` and `е` are interchangeable (`ёлка` finds `елка` and the reverse, `трехзвездочный` finds `трёхзвёздочный`; `е` is tried as `ё` only in text with at most four `е`). The same forms are tried in the synonym index. Multi-word phrases match dictionary entries containing spaces (such as idioms, phrasal verbs, or compound terms). An index may list the same headword more than once (one entry per part of speech, for example); every entry it lists is shown, each labelled with its headword.
 2. **Synonyms** — on a miss, if the dictionary ships a `.syn` file, alternate spellings and irregular forms recorded there are resolved to their headword (e.g. `oxen` → `ox`, `colour` → `color`). All the headwords a synonym points at are shown. This step is skipped if the `.sidx` sidecar could not be built (e.g. transient low memory during indexing); the dictionary otherwise stays usable, and the build is retried the next time it is opened.
 3. **Stemming** — still no match: common English word forms are retried automatically: possessives and plurals (`dogs` → `dog`, `stories` → `story`) and verb endings (`walked` → `walk`, `running` → `run`, `making` → `make`).
 4. **Not found** — a short popup appears and you return to word selection.
