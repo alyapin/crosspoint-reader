@@ -662,6 +662,7 @@ void WebDAVHandler::handleCopy(WebServer& s) {
 
   srcFile.close();
   dstFile.close();
+  clearBookCache(dstPath.c_str());
 
   if (copyOk) {
     s.send(dstExists ? 204 : 201);

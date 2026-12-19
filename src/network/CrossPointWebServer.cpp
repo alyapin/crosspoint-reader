@@ -2455,6 +2455,7 @@ void CrossPointWebServer::handleFetch() {
     complete = false;
     resp["error"] = "sd write failed";
   } else if (complete && library::isLibraryBookFile(dest)) {
+    clearBookCache(dest);
     library::markLibraryIndexDirty();
   }
   resp["status"] = status;
@@ -2539,6 +2540,7 @@ void CrossPointWebServer::handlePluginFsUpload() {
       } else if (!Storage.replaceFile(st.tmp.c_str(), st.path.c_str())) {
         fail(500, "sd write failed");
       } else if (library::isLibraryBookFile(st.path)) {
+        clearBookCache(st.path);
         library::markLibraryIndexDirty();
       }
       return;
