@@ -12,9 +12,9 @@
 #include <string>
 #include <vector>
 
+#include "BookCacheUtils.h"
 #include "PluginHttp.h"
 #include "PluginLocations.h"
-#include "RecentBooksStore.h"
 #include "components/UITheme.h"
 #include "network/ProtectedPaths.h"
 
@@ -407,8 +407,8 @@ bool deliverLine(const DrainManifest& mf, const std::string& lineText, std::stri
         }
         Storage.remove(bak.c_str());
         if (library::isLibraryBookFile(dest)) {
+          clearBookCache(dest);
           library::markLibraryIndexDirty();
-          RecentBooksStore::noteFilesChanged();
         }
       } else {
         Storage.remove(tmp.c_str());
