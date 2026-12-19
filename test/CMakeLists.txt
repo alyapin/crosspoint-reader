@@ -83,6 +83,7 @@ add_subdirectory(fs_helpers)
 add_subdirectory(http_header)
 add_subdirectory(localsend)
 add_subdirectory(txt_to_html)
+add_subdirectory(dictionary_lookup)
 add_subdirectory(fb2_to_epub)
 
 add_subdirectory(absolute_grayscale)

@@ -12,6 +12,7 @@
 #include <cstring>
 
 #include "../../lib/Epub/Epub/CjkBreaks.h"
+#include "../../lib/Epub/Epub/hyphenation/HyphenationCommon.h"
 #include "DictZip.h"
 #include "DictionaryRegistry.h"
 #include "StringUtils.h"
@@ -67,6 +68,28 @@ uint32_t readBe32(const uint8_t* p) {
 // Word characters for cleaning: ASCII alphanumerics plus any UTF-8
 // continuation/lead byte, so accented words keep their edges.
 bool isWordByte(unsigned char c) { return c >= 0x80 || std::isalnum(c) != 0; }
+
+constexpr char kYo[] = "\xD1\x91";  // ё
+constexpr char kYe[] = "\xD0\xB5";  // е
+
+// Lowercase Latin and Cyrillic letters. Never longer than the input; other bytes are copied as is.
+std::string lowerWord(const std::string& word) {
+  std::string out;
+  out.reserve(word.size());
+  const auto* p = reinterpret_cast<const unsigned char*>(word.c_str());
+  while (*p) {
+    const unsigned char* start = p;
+    const uint32_t cp = utf8NextCodepoint(&p);
+    uint32_t lower = toLowerCyrillic(toLowerLatin(cp));
+    if (lower >= 0x400 && lower <= 0x40F) lower += 0x50;
+    if (lower == cp) {
+      out.append(reinterpret_cast<const char*>(start), p - start);
+    } else {
+      utf8AppendCodepoint(lower, out);
+    }
+  }
+  return out;
+}
 
 // Facts read from the .ifo at open time. Only the first 2KB is scanned — .ifo
 // headers are tiny and both keys always appear early when present.
@@ -734,10 +757,10 @@ bool Dictionary::lookup(const char* word, std::string& definitionOut, std::strin
     if (outResult) *outResult = r;
   };
   setResult(LookupResult::NotFound);
-  // cleanWord plus three stem variants can retain five input-sized buffers,
-  // including growth of a concatenated variant. Keep the viewer intact on OOM.
+  // cleanWord, its lowercase and ё/е forms plus three stem variants can retain seven
+  // input-sized buffers, including growth of a concatenated variant. Keep the viewer intact on OOM.
   const size_t wordBytes = word ? strlen(word) + 1 : 1;
-  const size_t workingBytes = 5 * wordBytes + 6 * sizeof(std::string) + DEFINITION_HEAP_HEADROOM_BYTES;
+  const size_t workingBytes = 7 * wordBytes + 6 * sizeof(std::string) + DEFINITION_HEAP_HEADROOM_BYTES;
   const auto heap = HalMemory::getDefaultHeap();
   if (heap.freeBytes < workingBytes || heap.largestBlockBytes < 2 * wordBytes) {
     LOG_ERR("DICT", "Low heap for lookup (%u byte working set)", static_cast<unsigned>(workingBytes));
@@ -775,6 +798,28 @@ bool Dictionary::lookup(const char* word, std::string& definitionOut, std::strin
     bool idxReadError = false;
     locateAll(session, cleaned.c_str(), group, &idxReadError);
     searchFailed = idxReadError;
+
+    // The index sorts non-ASCII bytes raw, so a capital or an ё/е swap is a probe of its own.
+    const std::string lower = lowerWord(cleaned);
+    std::string variant;
+    const auto probe = [&](const std::string& form) {
+      if (!group.empty() || group.lowMemory()) return;
+      bool readError = false;
+      locateAll(session, form.c_str(), group, &readError);
+      searchFailed = searchFailed || readError;
+    };
+    if (lower != cleaned) probe(lower);
+    if (lower.find(kYo) != std::string::npos) {
+      variant = lower;
+      for (size_t at = variant.find(kYo); at != std::string::npos; at = variant.find(kYo, at))
+        variant.replace(at, 2, kYe);
+      probe(variant);
+    }
+    for (size_t at = lower.find(kYe); at != std::string::npos; at = lower.find(kYe, at + 2)) {
+      variant = lower;
+      variant.replace(at, 2, kYo);
+      probe(variant);
+    }
     if (!group.empty() && !group.lowMemory()) matchedHeadwordOut = group.front().headword.get();
 
     // Dictionary-authored synonyms (alternate spellings, irregular forms) take
@@ -783,6 +828,10 @@ bool Dictionary::lookup(const char* word, std::string& definitionOut, std::strin
       bool synonymReadError = false;
       locateSynonyms(session, cleaned.c_str(), group, &synonymReadError);
       searchFailed = searchFailed || synonymReadError;
+      if (group.empty() && !group.lowMemory() && lower != cleaned) {
+        locateSynonyms(session, lower.c_str(), group, &synonymReadError);
+        searchFailed = searchFailed || synonymReadError;
+      }
       // A synonym maps to other headwords, so the title bar shows the word the
       // reader looked up; the headword of each entry labels its definition.
       if (!group.empty() && !group.lowMemory()) {

@@ -449,9 +449,11 @@ int main() {
 '''
 
 dictionary_source = (ROOT / "src/util/Dictionary.cpp").read_text()
-lookup_methods = "\n".join(block(dictionary_source, name) for name in (
-    "std::string Dictionary::cleanWord", "void Dictionary::stemVariants", "bool Dictionary::lookup"
-))
+lookup_methods = "\n".join(re.findall(r"^constexpr char kY[eo]\[\].*$", dictionary_source, re.M) + [
+    block(dictionary_source, name) for name in (
+        "std::string lowerWord", "std::string Dictionary::cleanWord", "void Dictionary::stemVariants",
+        "bool Dictionary::lookup")
+])
 lookup_harness = r'''
 #include <algorithm>
 #include <cassert>
@@ -464,6 +466,7 @@ lookup_harness = r'''
 #include <vector>
 #include <CjkBreaks.h>
 #include <Utf8.h>
+#include <hyphenation/HyphenationCommon.h>
 #define LOG_ERR(...) ((void)0)
 #define LOG_INF(...) ((void)0)
 constexpr size_t DEFINITION_HEAP_HEADROOM_BYTES = 8192;
