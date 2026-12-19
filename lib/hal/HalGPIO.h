@@ -53,6 +53,7 @@ class HalGPIO {
   uint8_t latchedClicks = 0;
 
   uint8_t rawButtons();
+  uint8_t committedButtons() const;
 
  public:
   enum class DeviceType : uint8_t { X4, X3 };

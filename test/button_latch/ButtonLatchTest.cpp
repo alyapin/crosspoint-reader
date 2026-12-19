@@ -9,21 +9,21 @@ constexpr uint8_t DOWN = 1u << 5;
 
 TEST(ButtonLatch, ClickThatEndedBeforeTheNextUpdateIsReportedOnce) {
   ButtonLatch latch;
-  latch.latch(CONFIRM, CONFIRM);
+  latch.latch(CONFIRM, CONFIRM, 0);
   EXPECT_EQ(latch.settle(0, false), CONFIRM);
   EXPECT_EQ(latch.settle(0, false), 0);
 }
 
 TEST(ButtonLatch, ClickThatEndsDuringTheDebounceIsReportedOnceItSettles) {
   ButtonLatch latch;
-  latch.latch(DOWN, DOWN);
+  latch.latch(DOWN, DOWN, 0);
   EXPECT_EQ(latch.settle(0, true), 0);
   EXPECT_EQ(latch.settle(0, false), DOWN);
 }
 
 TEST(ButtonLatch, PressTheDebounceCommitsTakesTheUsualPath) {
   ButtonLatch latch;
-  latch.latch(CONFIRM, CONFIRM);
+  latch.latch(CONFIRM, CONFIRM, 0);
   EXPECT_EQ(latch.settle(0, true), 0);
   EXPECT_EQ(latch.settle(CONFIRM, false), 0);
   // Its release later is the debounce's own edge, never a second click.
@@ -32,10 +32,17 @@ TEST(ButtonLatch, PressTheDebounceCommitsTakesTheUsualPath) {
 
 TEST(ButtonLatch, OnlyButtonsClosedInBothSamplesCount) {
   ButtonLatch latch;
-  latch.latch(CONFIRM, 0);
+  latch.latch(CONFIRM, 0, 0);
   EXPECT_EQ(latch.settle(0, false), 0);
-  latch.latch(CONFIRM | DOWN, DOWN);
+  latch.latch(CONFIRM | DOWN, DOWN, 0);
   EXPECT_EQ(latch.settle(0, false), DOWN);
+}
+
+TEST(ButtonLatch, ButtonAlreadyHeldReportsOnlyItsOwnRelease) {
+  ButtonLatch latch;
+  latch.latch(DOWN, DOWN, DOWN);
+  EXPECT_EQ(latch.settle(DOWN, true), 0);
+  EXPECT_EQ(latch.settle(0, false), 0);
 }
 
 TEST(ButtonLatch, ReportsNothingWithoutALatch) {

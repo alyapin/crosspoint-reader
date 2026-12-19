@@ -8,8 +8,11 @@
 // stopped the work still acts.
 class ButtonLatch {
  public:
-  // Two samples a debounce interval apart, as the debounce itself requires.
-  void latch(const uint8_t first, const uint8_t second) { latched |= first & second; }
+  // Two samples a debounce interval apart, as the debounce itself requires. A
+  // button the debounce already holds as pressed reports its own release.
+  void latch(const uint8_t first, const uint8_t second, const uint8_t committed) {
+    latched |= first & second & ~committed;
+  }
 
   // After each debounce update: the buttons to report as a click now.
   uint8_t settle(const uint8_t pressed, const bool debouncePending) {

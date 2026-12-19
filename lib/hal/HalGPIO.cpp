@@ -122,11 +122,7 @@ void HalGPIO::begin() {
 
 void HalGPIO::update() {
   inputMgr.update();
-  uint8_t pressed = 0;
-  for (uint8_t button = 0; button <= BTN_POWER; button++) {
-    if (inputMgr.isPressed(button)) pressed |= 1u << button;
-  }
-  latchedClicks = buttonLatch.settle(pressed, inputMgr.isDebouncePending());
+  latchedClicks = buttonLatch.settle(committedButtons(), inputMgr.isDebouncePending());
   const uint8_t pageButtons = inputMgr.capacitivePageButtonMask();
   capacitivePagePressed = (pageButtons & ~previousCapacitivePageButtons) != 0;
   previousCapacitivePageButtons = pageButtons;
@@ -187,14 +183,24 @@ bool HalGPIO::latchRawInput() {
   if (!rawInputActive()) return false;
   const uint8_t first = rawButtons();
   delay(6);  // past InputManager's 5 ms debounce
-  buttonLatch.latch(first, rawButtons());
+  buttonLatch.latch(first, rawButtons(), committedButtons());
   return true;
+}
+
+uint8_t HalGPIO::committedButtons() const {
+  uint8_t pressed = 0;
+  for (uint8_t button = 0; button <= BTN_POWER; button++) {
+    if (inputMgr.isPressed(button)) pressed |= 1u << button;
+  }
+  return pressed;
 }
 
 // A latched click reports no hold.
 unsigned long HalGPIO::getHeldTime() const { return latchedClicks != 0 ? 0 : inputMgr.getHeldTime(); }
 
-unsigned long HalGPIO::getPowerButtonHeldTime() const { return inputMgr.getPowerButtonHeldTime(); }
+unsigned long HalGPIO::getPowerButtonHeldTime() const {
+  return (latchedClicks & (1u << BTN_POWER)) ? 0 : inputMgr.getPowerButtonHeldTime();
+}
 
 bool HalGPIO::hasTouch() const { return inputMgr.hasTouch(); }
 
