@@ -32,6 +32,32 @@ TEST(PrimaryLanguageTest, NormalizesBookLanguageTags) {
   EXPECT_EQ(Hyphenator::primaryLanguage(""), "");
 }
 
+TEST(PrimaryLanguageTest, MapsThreeLetterCodesOfEveryHyphenationLanguage) {
+  EXPECT_EQ(Hyphenator::primaryLanguage("por"), "pt");
+  EXPECT_EQ(Hyphenator::primaryLanguage("pol"), "pl");
+  EXPECT_EQ(Hyphenator::primaryLanguage("fre"), "fr");
+  EXPECT_EQ(Hyphenator::primaryLanguage("fra"), "fr");
+  EXPECT_EQ(Hyphenator::primaryLanguage("ger"), "de");
+  EXPECT_EQ(Hyphenator::primaryLanguage("deu"), "de");
+  EXPECT_EQ(Hyphenator::primaryLanguage("ita"), "it");
+  EXPECT_EQ(Hyphenator::primaryLanguage("swe"), "sv");
+  EXPECT_EQ(Hyphenator::primaryLanguage("ukr"), "uk");
+  EXPECT_EQ(Hyphenator::primaryLanguage("fin"), "fi");
+}
+
+TEST(PrimaryLanguageTest, MapsBothBibliographicAndTerminologyForms) {
+  EXPECT_EQ(Hyphenator::primaryLanguage("cze"), "cs");
+  EXPECT_EQ(Hyphenator::primaryLanguage("ces"), "cs");
+  EXPECT_EQ(Hyphenator::primaryLanguage("dut"), "nl");
+  EXPECT_EQ(Hyphenator::primaryLanguage("nld"), "nl");
+  EXPECT_EQ(Hyphenator::primaryLanguage("gre"), "el");
+  EXPECT_EQ(Hyphenator::primaryLanguage("ell"), "el");
+  EXPECT_EQ(Hyphenator::primaryLanguage("rum"), "ro");
+  EXPECT_EQ(Hyphenator::primaryLanguage("ron"), "ro");
+  EXPECT_EQ(Hyphenator::primaryLanguage("slo"), "sk");
+  EXPECT_EQ(Hyphenator::primaryLanguage("slk"), "sk");
+}
+
 TEST(MatchesLanguageTest, CodeMustEndAtSeparatorOrNameEnd) {
   using DictionaryRegistry::matchesLanguage;
   EXPECT_TRUE(matchesLanguage("ru-ozhegov", "ru"));
@@ -71,6 +97,16 @@ TEST_F(DictionaryRegistryTest, AutoPicksFolderByBookLanguage) {
   EXPECT_EQ(DictionaryRegistry::folderForBook(DictionaryRegistry::AUTO, "ru-RU"), "ru-ozhegov");
   EXPECT_EQ(DictionaryRegistry::folderForBook(DictionaryRegistry::AUTO, "eng"), "en-webster");
   EXPECT_EQ(DictionaryRegistry::folderForBook(DictionaryRegistry::AUTO, "es-419"), "es_en");
+}
+
+TEST_F(DictionaryRegistryTest, AutoMapsThreeLetterBookLanguages) {
+  addDictionary("/dictionaries", "pt-aurelio");
+  addDictionary("/dictionaries", "pl_sjp");
+  addDictionary("/dictionaries", "cs-ssjc");
+  EXPECT_EQ(DictionaryRegistry::folderForBook(DictionaryRegistry::AUTO, "por"), "pt-aurelio");
+  EXPECT_EQ(DictionaryRegistry::folderForBook(DictionaryRegistry::AUTO, "pol"), "pl_sjp");
+  EXPECT_EQ(DictionaryRegistry::folderForBook(DictionaryRegistry::AUTO, "cze"), "cs-ssjc");
+  EXPECT_EQ(DictionaryRegistry::folderForBook(DictionaryRegistry::AUTO, "ces"), "cs-ssjc");
 }
 
 TEST_F(DictionaryRegistryTest, AutoTakesFirstMatchInSortedOrder) {
