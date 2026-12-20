@@ -151,6 +151,7 @@ Under More → Games, with touch on the X4 Pro and buttons on the X4, saved to t
 - On X4 Pro panels with the UC8179 controller, reopening a book shows its first page with a fast refresh.
 - Waking from sleep reuses the display panel detected before sleep, and on the X4 Pro the SD card mounts faster after deep sleep.
 - The Library reads each row once, opening a book reads its chapter list in blocks, and an out-of-date Library index is rebuilt while Home sits idle.
+- With an SD card (TTF) reader font selected, start-up and wake read only its regular file; the bold, italic and bold-italic files are each read the first time a page needs them, once per session.
 - Page-turn timings can be logged to the SD card (user guide, Troubleshooting).
 
 ### Battery and safety
