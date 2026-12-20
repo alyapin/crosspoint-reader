@@ -92,6 +92,7 @@ class GfxRenderer {
     uint32_t totalMs = 0;                                     // time spent in the display calls
     HalDisplay::RefreshMode mode = HalDisplay::FAST_REFRESH;  // the heaviest
   };
+  void setDisplayLogging(const bool on) { displayLogging_ = on; }
   DisplayLog takeDisplayLog() const {
     const DisplayLog log = displayLog_;
     displayLog_ = {};
@@ -99,6 +100,7 @@ class GfxRenderer {
   }
 
  private:
+  bool displayLogging_ = false;
   mutable DisplayLog displayLog_;
   void logDisplay(HalDisplay::RefreshMode mode, uint32_t startMs, bool refreshed = true) const;
 

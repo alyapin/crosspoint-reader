@@ -93,6 +93,7 @@ void ActivityManager::renderTaskLoop() {
       display.setInverted(SETTINGS.screenInverted != 0);
       const uint32_t renderingVisit = screenVisit;
       const bool traced = perftrace::enabled;
+      renderer.setDisplayLogging(traced);
       perftrace::Frame frame;
       if (traced) {
         snprintf(frame.name, sizeof(frame.name), "%s", currentActivity->name.c_str());
@@ -182,11 +183,13 @@ void ActivityManager::loop() {
     }
   }
 
+  navigating = true;
   while (pendingAction != PendingAction::None) {
     // The page turner's radio gives its heap back before the next screen allocates. Its teardown
     // can span loop passes and runs outside the render lock.
     if (pendingAction != PendingAction::ReplaceForSleep &&
         !bleturner::beforeScreenChange(0, pendingActivity && pendingActivity->isReaderActivity())) {
+      navigating = false;
       return;
     }
     if (pendingAction == PendingAction::Pop) {
@@ -269,6 +272,7 @@ void ActivityManager::loop() {
       continue;
     }
   }
+  navigating = false;
 
   if (requestedUpdate.exchange(false)) notifyRenderTask();
 }
@@ -298,7 +302,7 @@ void ActivityManager::replaceActivity(std::unique_ptr<Activity>&& newActivity) {
     // Defer launch if we're currently in an activity, to avoid deleting the current activity
     // leading to the "delete this" problem
     pendingActivity = std::move(newActivity);
-    if (pendingAction == PendingAction::None) pendingSinceMs = perftrace::now();
+    if (pendingAction == PendingAction::None && !navigating) pendingSinceMs = perftrace::now();
     pendingAction = PendingAction::Replace;
   } else {
     // No current activity, safe to launch immediately
@@ -443,7 +447,7 @@ void ActivityManager::pushActivity(std::unique_ptr<Activity>&& activity) {
     pendingActivity.reset();
   }
   pendingActivity = std::move(activity);
-  if (pendingAction == PendingAction::None) pendingSinceMs = perftrace::now();
+  if (pendingAction == PendingAction::None && !navigating) pendingSinceMs = perftrace::now();
   pendingAction = PendingAction::Push;
 }
 
@@ -454,7 +458,7 @@ void ActivityManager::popActivity() {
     LOG_ERR("ACT", "pendingActivity while popActivity is not expected");
     pendingActivity.reset();
   }
-  if (pendingAction == PendingAction::None) pendingSinceMs = perftrace::now();
+  if (pendingAction == PendingAction::None && !navigating) pendingSinceMs = perftrace::now();
   pendingAction = PendingAction::Pop;
 }
 

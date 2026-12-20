@@ -316,17 +316,17 @@ TEST(PerfTraceFrames, FirstSinceBootOnce) {
   EXPECT_FALSE(frames.firstSinceBoot({1, 0, 0, Mode::Fast}));
 }
 
-// Each screen visit gives one row, the first boot screen (visit 0) included; later frames of the
-// visit (cursor moves) and the book reader's frames give none.
+// Each screen visit after the boot screen (visit 0, the boot row's) gives one row; later frames of
+// the visit (cursor moves) and the book reader's frames give none.
 TEST(PerfTraceFrames, FirstOfEachVisit) {
   perftrace::Frames frames;
   const perftrace::Displays shown{1, 0, 0, Mode::Fast};
   perftrace::Frame f;
-  EXPECT_TRUE(frames.firstOfVisit(f, shown));
   EXPECT_FALSE(frames.firstOfVisit(f, shown));
   f.visit = 1;
   EXPECT_FALSE(frames.firstOfVisit(f, {0, 0, 0, Mode::Fast}));
   EXPECT_TRUE(frames.firstOfVisit(f, shown));
+  EXPECT_FALSE(frames.firstOfVisit(f, shown));
   f.visit = 2;
   f.reader = true;
   EXPECT_FALSE(frames.firstOfVisit(f, shown));

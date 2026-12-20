@@ -169,7 +169,6 @@ void ReaderActivity::onExit() {
   // Flush BEFORE the ReaderExit event: the session's final progress must be
   // durable before a subscriber can act on the exit notification.
   flushReaderSession();
-  perftrace::flush();
 
   // Home takes this book's position from here instead of reading the card.
   BookPosition position;

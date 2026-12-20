@@ -87,7 +87,8 @@ inline Row screenRow(const Frame& f, const Displays& d, const uint32_t endMs) {
 }
 
 // Which painted frames make rows: the first frame since boot closes the boot row, and the first
-// frame of each screen visit is a screen row unless the book reader drew it.
+// frame of each later screen visit is a screen row unless the book reader drew it. Only render-task
+// frames count: screens painted from onEnter (boot splash, sleep, BMP viewer) have no row.
 class Frames {
  public:
   bool firstSinceBoot(const Displays& d) {
@@ -103,7 +104,7 @@ class Frames {
 
  private:
   bool painted_ = false;
-  uint32_t visit_ = UINT32_MAX;
+  uint32_t visit_ = 0;  // visit 0, the screen launched at boot, is the boot row's
 };
 
 // Stamps setup() takes, in ms; see Row for the boot columns.
