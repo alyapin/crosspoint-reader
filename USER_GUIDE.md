@@ -174,7 +174,7 @@ On a button-only device:
 
 On a touch device, tap tabs, books, and the Search icon directly. Tap an active indexed tab again to reverse its sort direction. Swipe to scroll. Long-press a book in the Recent view to remove it from the list. Long-press a book in a Title or Author view to collapse to the group list, then tap a group to expand it. The **Added** view is not grouped; tapping or long-pressing a book opens it.
 
-The index is created automatically the first time the Library is opened. To pick up later file changes or updated metadata, use **Settings → System → Rebuild library index**. On the X4 and X3, an index that is out of date is rebuilt while the Home screen sits idle; any button press stops it, and the Library finishes the job when you open it. The **Use book metadata** setting controls whether the index reads titles and authors stored inside books.
+The index is created automatically the first time the Library is opened. To pick up later file changes or updated metadata, use **Settings → System → Rebuild library index**. An index that is out of date is rebuilt while the Home screen sits idle; any button press or touch stops it, and the Library finishes the job when you open it. The **Use book metadata** setting controls whether the index reads titles and authors stored inside books.
 
 ### 3.5 File Transfer Screen
 
@@ -704,7 +704,7 @@ If the device sleeps or you close the book after following a link, the book reop
 
 Words on the current page can be looked up in an offline StarDict dictionary stored on the SD card. Copy a dictionary to the `/dictionaries/` folder, select it in **Settings → Reader → Dictionary**, then start a lookup by choosing **Look Up** in the **[Reader Menu](#5-reader-menu)** (or by holding **Confirm**, if the **Long-press Menu** setting in **[Controls Settings](#363-controls)** is set to "Dictionary"). Use **Left/Right** to highlight a word and press **Confirm** to show its definition.
 
-With **Auto** selected, each book uses the dictionary whose folder name starts with the book's language code, such as `ru-ozhegov` for a Russian book or `es-wiktionary` for a Spanish one; a book with no matching folder has no lookups. A capitalized Cyrillic word also finds its lowercase headword (`Книга` finds `книга`), and `ё` and `е` match each other (`ёлка` finds `елка` and the reverse).
+With **Auto** selected, each book uses the dictionary whose folder name starts with the book's language code, such as `ru-ozhegov` for a Russian book or `es-wiktionary` for a Spanish one; a book with no matching folder has no lookups. A capitalized Cyrillic word also finds its lowercase headword (`Книга` finds `книга`), and `ё` and `е` match each other (`ёлка` finds `елка` and the reverse). The built-in reader fonts include the common IPA symbols, so pronunciation guides show without `?`. A book section laid out before the update may show extra spacing around IPA symbols until that section is laid out again.
 
 See [docs/dictionary.md](docs/dictionary.md) for supported formats, setup, the folder naming rule for **Auto**, and where to find dictionaries.
 
@@ -801,7 +801,7 @@ If an issue or crash is encountered while using Crosspoint, feel free to raise a
 
 **Crash reports on SD card:** After a crash, CrossPoint automatically saves a crash report to the SD card (no USB connection needed). Check the root of the SD card for a crash log file and include it with any bug report.
 
-**Page-turn timings:** To log how long pages take, create an empty file `perf.on` in the `.crosspoint` folder on the SD card. From the next book you open, each page turn, book opening and wake from sleep adds a line to `.crosspoint/perf.csv`: the time from the button press to the page being on screen, split into stages, plus the refresh mode, CPU speed, display SPI clock and display controller. Lines are written while the book is idle, when you leave it and before sleep. At 256 KB, or when the file was started with other columns by an earlier version, it is renamed to `perf.old.csv` and a new one starts. Delete `perf.on` to stop.
+**Page-turn timings:** To log how long pages take, create an empty file `perf.on` in the `.crosspoint` folder on the SD card. From the next book you open, each page turn, book opening and wake from sleep adds a line to `.crosspoint/perf.csv`: the time from the button press to the page being on screen, split into stages, plus the refresh mode, CPU speed, display SPI clock and display controller. The first column, `kind`, says what the line is: `turn`, `open` and `wake` for the book events above, `screen` for each drawn menu screen, and `boot` for the start-up stages; the last column, `name`, names the screen or boot stage. Lines are written while the book is idle, when you leave it and before sleep. At 256 KB, or when the file was started with other columns by an earlier version, it is renamed to `perf.old.csv` and a new one starts. Delete `perf.on` to stop.
 
 **Serial monitor logs:** For more detailed debugging, connect the device to a computer and run the custom debugging monitor script (requires Python 3 with `pyserial`, `colorama`, and `matplotlib`; install via `pip3 install pyserial colorama matplotlib`):
 
@@ -943,7 +943,7 @@ Installed families appear in **Settings → Reader → Text Settings → Reader 
 
 ### 8.9 Screen Refresh
 
-Sova screens (Home, its Library tabs and shelves, Statistics, More and the game lists) change with a fast refresh. To clear ghosting, a full clean refresh comes every sixth screen change, after 20 updates on one screen, and on the first screen after a book page, a picture, a game or the sleep screen.
+Sova screens (Home, its Library tabs and shelves, Statistics, More and the game lists) change with a fast refresh. To clear ghosting, a full clean refresh comes every sixth screen change (every 12th on the X4 Pro), after 20 updates on one screen, and on the first screen after a book page, a picture, a game or the sleep screen. On the X4 Pro, Home after a book and the first page of a book you have opened before use a fast refresh instead. A tap or button press made while a screen is still refreshing is not lost: the next screen is drawn without waiting for the previous refresh to finish.
 
 ### 8.10 Next Chapter in the Background
 

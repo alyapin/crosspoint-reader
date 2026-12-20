@@ -22,7 +22,7 @@ Sova runs on two Xteink readers: the X4 Pro (ESP32-S3, touch, frontlight) and th
    | X4 Pro | `crosspoint-<version>-x4pro.bin` |
    | X4, X3 | `crosspoint-<version>-x3-x4.bin` |
 
-   2.0.7 is for the X4 Pro only. For the X4 and X3, take `crosspoint-2.0.6-x3-x4.bin` from the [2.0.6 release](https://github.com/alyapin/crosspoint-reader/releases/tag/2.0.6).
+   2.0.7 and 2.0.8 are for the X4 Pro only. For the X4 and X3, take `crosspoint-2.0.6-x3-x4.bin` from the [2.0.6 release](https://github.com/alyapin/crosspoint-reader/releases/tag/2.0.6).
 
 2. Copy it to the SD card. The picker lists any file ending in `.bin`, so you can rename it; a file built for another device is refused.
 3. On the device, open Settings → System → SD Card Firmware Update, pick the file and confirm.
@@ -30,7 +30,7 @@ Sova runs on two Xteink readers: the X4 Pro (ESP32-S3, touch, frontlight) and th
 
 The SD card path needs CrossPoint or Sova on the device already. Otherwise flash over USB with the web flasher's Custom .bin option or with `esptool`, as described under [Install firmware](https://github.com/crosspoint-reader/crosspoint-reader#install-firmware) in the CrossPoint README.
 
-Later updates can come over Wi-Fi: Settings → System → Check for Updates looks at the latest release of this repository and offers the file for your reader when its version is newer. A release without a file for your reader shows no update: the X4 and X3 stay on 2.0.6 while 2.0.7 is the latest.
+Later updates can come over Wi-Fi: Settings → System → Check for Updates looks at the latest release of this repository and offers the file for your reader when its version is newer. A release without a file for your reader shows no update: the X4 and X3 stay on 2.0.6 while 2.0.8 is the latest.
 
 ### Going back to the previous firmware
 
@@ -57,7 +57,7 @@ Three crashes in a row during start-up do the same on their own. The user guide 
 - FB2 and FB2.ZIP books, converted once into an EPUB inside the book's cache. Poems, epigraphs, subtitles and note markers are laid out as in other readers, and books without chapter titles (common in calibre exports) get a table of contents from their bold chapter headings, without the chapter list repeated in a bibliography or notes grouped by chapter. When a new release converts FB2 differently, a book is converted again on its first open and reopens at the same place.
 - Chapter lists show chapters indented under their part.
 - Hyphenation is on by default on a fresh install, so justified text keeps even word gaps, including words a publisher glued to a dash with a no-break space.
-- Dictionary: Settings → Reader → Dictionary → Auto picks the dictionary by the book's language from folder names such as `ru-…`, `en-…` and `es-…`. Lookups find capitalized Cyrillic words and match `ё` with `е` ([docs/dictionary.md](./docs/dictionary.md)).
+- Dictionary: Settings → Reader → Dictionary → Auto picks the dictionary by the book's language from folder names such as `ru-…`, `en-…` and `es-…`. Lookups find capitalized Cyrillic words and match `ё` with `е`, and the built-in reader fonts draw the common IPA transcription symbols ([docs/dictionary.md](./docs/dictionary.md)).
 - A right-edge swipe sets the frontlight brightness while reading (X4 Pro, Edge Swipe Brightness setting).
 - A swipe in from the left or right edge is Back (X4 Pro, Edge Swipe Back setting): everywhere except the book page by default, or everywhere, or off.
 - A swipe down from the top edge opens the quick panel (X4 Pro); a tap in the middle of the page opens the reading menu.
@@ -137,7 +137,8 @@ Under More → Games, with touch on the X4 Pro and buttons on the X4, saved to t
 
 ### Speed
 
-- Sova screens (Home, its Library tabs and shelves, Statistics, More and the game lists) change with a fast refresh. A full clean refresh comes every sixth screen change, after 20 updates on one screen, and after a book page, picture, game or sleep screen.
+- Sova screens (Home, its Library tabs and shelves, Statistics, More and the game lists) change with a fast refresh. A full clean refresh comes every sixth screen change (every 12th on the X4 Pro), after 20 updates on one screen, and after a book page, picture, game or sleep screen. On the X4 Pro, leaving a book to Home is a fast refresh too.
+- Menu screens take taps and draw the next screen without waiting for the previous refresh to finish.
 - Going back to Home from a book reads the SD card a few times instead of dozens: the books, their progress and the drawn covers stay in memory.
 - A new chapter shows its first page after 2 pages are laid out instead of 9 (book footer on); the rest is laid out in the background.
 - On the last 3 pages of a chapter the next one is laid out in the background after a short pause (half a second on the X4 Pro, 2 seconds on the X4 and X3), so the turn into it does not wait behind the Indexing popup. A key press or touch stops it.
@@ -147,8 +148,9 @@ Under More → Games, with touch on the X4 Pro and buttons on the X4, saved to t
 - The display SPI bus runs at 16 MHz instead of 10 MHz, as in upstream FreeInk.
 - The reader keeps an index of the book's archive (up to 512 files) while the book is open, so chapters and pictures are found without scanning the archive directory.
 - The reading position is saved after the page is on screen, not before it.
-- Waking from sleep reuses the display panel detected before sleep.
-- The Library reads each row once, opening a book reads its chapter list in blocks, and on the X4 and X3 an out-of-date Library index is rebuilt while Home sits idle.
+- On the X4 Pro, reopening a book shows its first page with a fast refresh.
+- Waking from sleep reuses the display panel detected before sleep, and the SD card mounts faster after deep sleep.
+- The Library reads each row once, opening a book reads its chapter list in blocks, and an out-of-date Library index is rebuilt while Home sits idle.
 - Page-turn timings can be logged to the SD card (user guide, Troubleshooting).
 
 ### Battery and safety
