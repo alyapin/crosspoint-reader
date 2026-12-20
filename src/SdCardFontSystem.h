@@ -31,7 +31,8 @@ class SdCardFontSystem {
   SdCardFontSystem(const SdCardFontSystem&) = delete;
   SdCardFontSystem& operator=(const SdCardFontSystem&) = delete;
   /// Discover SD card fonts and load user's saved selection. Call once during setup.
-  void begin(GfxRenderer& renderer);
+  /// `scannedAtMs`, when given, receives millis() at the end of discovery (boot trace).
+  void begin(GfxRenderer& renderer, uint32_t* scannedAtMs = nullptr);
 
   /// Ensure the correct SD font family is loaded for the current settings.
   /// Call before entering the reader or after settings change.

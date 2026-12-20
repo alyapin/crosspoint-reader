@@ -654,7 +654,12 @@ static void seedReadingStats(const bool recentLoaded) {
   if (complete || !READING_STATS.consumeSeedRetry()) READING_STATS.markSeedingDone();
 }
 
-void setupDisplayAndFonts(bool seamless = false) {
+// Boot trace: millis() at the end of the display, built-in font and SD font scan stages.
+struct FontSetupStamps {
+  uint32_t displayMs = 0, builtinFontsMs = 0, sdFontScanMs = 0;
+};
+
+void setupDisplayAndFonts(bool seamless = false, FontSetupStamps* stamps = nullptr) {
 #if !FREEINK_MCU_C3
   // C3 resolves its controller in HalGPIO::begin() before SPI claims the
   // display pins. X4 Pro skips that C3-only path, so probe here before
@@ -672,6 +677,7 @@ void setupDisplayAndFonts(bool seamless = false) {
   renderer.begin();
   activityManager.begin();
   LOG_DBG("MAIN", "Display initialized");
+  if (stamps) stamps->displayMs = millis();
 
   // Initialize font decompressor for compressed reader fonts
   if (!fontDecompressor.init()) {
@@ -706,8 +712,10 @@ void setupDisplayAndFonts(bool seamless = false) {
   renderer.insertFont(UNBOUNDED_11_FONT_ID, unbounded11FontFamily);
 #endif
 
+  if (stamps) stamps->builtinFontsMs = millis();
+
   // Discover and load SD card fonts
-  sdFontSystem.begin(renderer);
+  sdFontSystem.begin(renderer, stamps ? &stamps->sdFontScanMs : nullptr);
 
   LOG_DBG("MAIN", "Fonts setup");
 }
@@ -907,7 +915,8 @@ void setup() {
   bool sleepFrameSealed = false;
 
   const uint32_t storesDoneMs = millis();
-  setupDisplayAndFonts(resume != BootResume::Splash);
+  FontSetupStamps fontStamps;
+  setupDisplayAndFonts(resume != BootResume::Splash, &fontStamps);
   const uint32_t fontsDoneMs = millis();
 
   switch (resume) {
@@ -991,7 +1000,9 @@ void setup() {
                           : wakeupReason == HalGPIO::WakeupReason::AfterFlash    ? "flash"
                                                                                  : "other";
   perftrace::noteBoot({bootCause, sdStartMs, sdMountedMs - sdStartMs, storesDoneMs - sdMountedMs,
-                       fontsDoneMs - storesDoneMs, millis() - fontsDoneMs});
+                       fontsDoneMs - storesDoneMs, millis() - fontsDoneMs, fontStamps.displayMs - storesDoneMs,
+                       fontStamps.builtinFontsMs - fontStamps.displayMs,
+                       fontStamps.sdFontScanMs - fontStamps.builtinFontsMs, fontsDoneMs - fontStamps.sdFontScanMs});
 
   if (resume == BootResume::Silent) {
     // Block until the first paint physically completes. refreshDisplay()
