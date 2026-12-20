@@ -1817,10 +1817,11 @@ HalDisplay::RefreshMode GfxRenderer::applyPromotedRefresh(const HalDisplay::Refr
   return promotedRefresh_;
 }
 
-void GfxRenderer::logDisplay(const HalDisplay::RefreshMode mode, const uint32_t startMs) const {
-  if (displayLog_.count == 0) displayLog_.firstStartMs = startMs;
-  if (displayLog_.count == 0 || mode < displayLog_.mode) displayLog_.mode = mode;
-  displayLog_.count++;
+void GfxRenderer::logDisplay(const HalDisplay::RefreshMode mode, const uint32_t startMs, const bool refreshed) const {
+  if (!displayLog_.started) displayLog_.firstStartMs = startMs;
+  displayLog_.started = true;
+  if (mode < displayLog_.mode) displayLog_.mode = mode;
+  if (refreshed) displayLog_.count++;
   displayLog_.totalMs += millis() - startMs;
 }
 
@@ -1846,7 +1847,11 @@ void GfxRenderer::displayBufferAsync(HalDisplay::RefreshMode refreshMode) const 
   logDisplay(refreshMode, startMs);
 }
 
-void GfxRenderer::waitRefreshComplete() const { display.waitRefreshComplete(); }
+void GfxRenderer::waitRefreshComplete() const {
+  const uint32_t startMs = millis();
+  display.waitRefreshComplete();
+  logDisplay(HalDisplay::FAST_REFRESH, startMs, false);
+}
 
 bool GfxRenderer::supportsAsyncRefresh() const { return !fadingFix && display.supportsAsyncRefresh(); }
 
@@ -2481,7 +2486,7 @@ void GfxRenderer::displayGrayscaleBase(HalDisplay::RefreshMode fallback) const {
   absoluteGrayPlanes = false;
   fallback = applyPromotedRefresh(fallback);
   display.displayGrayscaleBase(fallback, fadingFix);
-  logDisplay(fallback, startMs);
+  logDisplay(fallback, startMs, !display.combinesGrayscaleBase());
 }
 
 bool GfxRenderer::displayGrayscaleBase(HalDisplay::GrayscaleMode mode, HalDisplay::RefreshMode fallback) const {
@@ -2491,11 +2496,15 @@ bool GfxRenderer::displayGrayscaleBase(HalDisplay::GrayscaleMode mode, HalDispla
   if (!display.displayGrayscaleBase(mode, fallback, fadingFix)) return false;
   promotedRefreshPending_ = false;
   absoluteGrayPlanes = mode != HalDisplay::GrayscaleMode::Overlay;
-  logDisplay(fallback, startMs);
+  logDisplay(fallback, startMs, display.grayscaleCapabilities(mode).base != HalDisplay::GrayscaleBase::Combined);
   return true;
 }
 
-void GfxRenderer::preconditionGrayscale() const { display.preconditionGrayscale(); }
+void GfxRenderer::preconditionGrayscale() const {
+  const uint32_t startMs = millis();
+  display.preconditionGrayscale();
+  logDisplay(HalDisplay::FAST_REFRESH, startMs);
+}
 
 void GfxRenderer::preconditionGrayscale(int x, int y, int w, int h) const {
   if (w <= 0 || h <= 0) return;
@@ -2511,8 +2520,10 @@ void GfxRenderer::preconditionGrayscale(int x, int y, int w, int h) const {
   if (x1 >= panelWidth) x1 = panelWidth - 1;
   if (y1 >= panelHeight) y1 = panelHeight - 1;
   if (x1 < x0 || y1 < y0) return;
+  const uint32_t startMs = millis();
   display.preconditionGrayscale(static_cast<uint16_t>(x0), static_cast<uint16_t>(y0),
                                 static_cast<uint16_t>(x1 - x0 + 1), static_cast<uint16_t>(y1 - y0 + 1));
+  logDisplay(HalDisplay::FAST_REFRESH, startMs);
 }
 
 void GfxRenderer::copyGrayscaleLsbBuffers() const { display.copyGrayscaleLsbBuffers(frameBuffer); }
@@ -2520,8 +2531,10 @@ void GfxRenderer::copyGrayscaleLsbBuffers() const { display.copyGrayscaleLsbBuff
 void GfxRenderer::copyGrayscaleMsbBuffers() const { display.copyGrayscaleMsbBuffers(frameBuffer); }
 
 void GfxRenderer::displayGrayBuffer() const {
+  const uint32_t startMs = millis();
   display.displayGrayBuffer(fadingFix);
   absoluteGrayPlanes = false;
+  logDisplay(HalDisplay::FAST_REFRESH, startMs);
 }
 
 void GfxRenderer::setRenderMode(RenderMode mode) {

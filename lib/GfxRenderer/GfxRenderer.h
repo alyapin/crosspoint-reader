@@ -86,9 +86,10 @@ class GfxRenderer {
  public:
   // Panel refreshes since the last takeDisplayLog(), for the perf trace.
   struct DisplayLog {
-    uint16_t count = 0;
+    bool started = false;
+    uint16_t count = 0;  // panel refreshes; a base the gray pass completes is not one
     uint32_t firstStartMs = 0;
-    uint32_t totalMs = 0;                                     // time spent in the refresh calls
+    uint32_t totalMs = 0;                                     // time spent in the display calls
     HalDisplay::RefreshMode mode = HalDisplay::FAST_REFRESH;  // the heaviest
   };
   DisplayLog takeDisplayLog() const {
@@ -99,7 +100,7 @@ class GfxRenderer {
 
  private:
   mutable DisplayLog displayLog_;
-  void logDisplay(HalDisplay::RefreshMode mode, uint32_t startMs) const;
+  void logDisplay(HalDisplay::RefreshMode mode, uint32_t startMs, bool refreshed = true) const;
 
   // Tiled grayscale strip target. When active, drawPixel()/clearScreen()
   // operate on a caller-owned scratch holding one horizontal band of physical

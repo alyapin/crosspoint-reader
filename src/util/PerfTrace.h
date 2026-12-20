@@ -30,7 +30,7 @@ struct Row {
   uint32_t glassMs = 0;  // the page's last waveform done; screen and boot: the frame's render done
   // Stage durations in ms; columns of the same names in the CSV. A gray pass skipped for a queued turn
   // shows as gray_show=0 on an anti-aliased page; cleanup is the baseline resync, ~0 on UC8179.
-  // screen: bw is the drawing before the first refresh, display the time in refresh calls.
+  // screen: bw is the drawing before the first display call, display the time in display calls.
   // boot: load is the storage mount, prewarm settings and stores, bw display and fonts setup, wait the
   // routing to the first screen (a splash painted there included); start_ms plus these is the end of setup.
   // display and glass come from the first frame painted after boot.
@@ -61,11 +61,11 @@ struct Frame {
   char name[NAME_BYTES] = "";
   bool reader = false;   // the book reader, whose pages are page rows
   uint32_t visit = 0;    // ActivityManager's screen visit
-  uint32_t inputMs = 0;  // the visit's screen change began; 0 for the first screen after boot
+  uint32_t inputMs = 0;  // the screen change was queued
   uint32_t startMs = 0;
 };
 
-// The panel refreshes a frame made.
+// The display calls a frame made; count is its panel refreshes.
 struct Displays {
   uint16_t count = 0;
   uint32_t firstStartMs = 0;

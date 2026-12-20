@@ -200,7 +200,7 @@ void ActivityManager::loop() {
       }
 
       ++screenVisit;
-      visitStartMs = perftrace::now();
+      visitStartMs = pendingSinceMs;
       ActivityResult pendingResult = std::move(currentActivity->result);
 
       // Destroy the current activity
@@ -258,7 +258,7 @@ void ActivityManager::loop() {
         LOG_DBG("ACT", "Pushed to activity stack, new size = %zu", stackActivities.size());
       }
       ++screenVisit;
-      visitStartMs = perftrace::now();
+      visitStartMs = pendingSinceMs;
       pendingAction = PendingAction::None;
       currentActivity = std::move(pendingActivity);
 
@@ -298,6 +298,7 @@ void ActivityManager::replaceActivity(std::unique_ptr<Activity>&& newActivity) {
     // Defer launch if we're currently in an activity, to avoid deleting the current activity
     // leading to the "delete this" problem
     pendingActivity = std::move(newActivity);
+    if (pendingAction == PendingAction::None) pendingSinceMs = perftrace::now();
     pendingAction = PendingAction::Replace;
   } else {
     // No current activity, safe to launch immediately
@@ -442,6 +443,7 @@ void ActivityManager::pushActivity(std::unique_ptr<Activity>&& activity) {
     pendingActivity.reset();
   }
   pendingActivity = std::move(activity);
+  if (pendingAction == PendingAction::None) pendingSinceMs = perftrace::now();
   pendingAction = PendingAction::Push;
 }
 
@@ -452,6 +454,7 @@ void ActivityManager::popActivity() {
     LOG_ERR("ACT", "pendingActivity while popActivity is not expected");
     pendingActivity.reset();
   }
+  if (pendingAction == PendingAction::None) pendingSinceMs = perftrace::now();
   pendingAction = PendingAction::Pop;
 }
 

@@ -76,6 +76,8 @@ class ActivityManager {
   // Written by the main loop under RenderLock; the render task captures it under that lock.
   uint32_t screenVisit = 0;
   uint32_t visitStartMs = 0;  // when the visit's screen change began (perf trace); written with screenVisit
+  // When the pending action was queued: the next visit's screen change began then.
+  uint32_t pendingSinceMs = 0;
   // The screen visit whose frame the render task painted last.
   std::atomic<uint32_t> paintedVisit{0};
 
