@@ -7,6 +7,7 @@
 #include <VectorFontSupport.h>
 
 #if CROSSPOINT_VECTOR_FONTS
+#include <ChunkedRead.h>
 #include <FontPsram.h>  // PsramVector for resident TTF bytes
 #endif
 
@@ -97,6 +98,9 @@ class SdCardFontSystem {
   // Open one style source file (resident if small, streamed if large) into
   // ttfSources_[style]. Returns false on open/read failure.
   bool openTtfSource(uint8_t style, const std::string& path);
+  // Defer a style that would be resident: reserve its buffer now, read it on first use.
+  // False when it would stream; the caller opens it as before.
+  bool deferTtfSource(uint8_t style, const std::string& path);
   // Register every present source with `font` (shared bytes / file handles).
   void addTtfSources(TtfEpdFont& font);
   void addTtfSource(TtfEpdFont& font, uint8_t style);
@@ -140,12 +144,14 @@ class SdCardFontSystem {
     // file head (cmap/loca/hmtx) — empty when PSRAM couldn't fund it.
     freeink::font::PsramVector<uint8_t> bytes;
     HalFile file;  // open handle (streamed form)
-    std::string deferredPath;  // not opened yet (deferred form)
+    std::string deferredPath;  // not read yet; `bytes` holds its reservation (deferred form)
     bool noPreload = false;    // deferred form left to its first glyph
     bool streamed = false;
     unsigned long size = 0;
     bool present = false;
   };
+  // Reads a deferred source into its reserved buffer, asking `stop` between chunks.
+  static ChunkedRead fillDeferredSource(TtfSource& s, bool (*stop)());
 
   // Active TTF font (at most one reader-size vector family loaded at a time).
   std::unique_ptr<TtfEpdFont> ttf_;

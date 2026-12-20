@@ -154,11 +154,11 @@ void TtfEpdFont::initFace(Face& f) {
   f.inited = true;
   // Each pass settles one deferred source: loaded, or dropped and the faces re-resolved.
   while (sources_[f.srcIndex].load) {
-    Source& pending = sources_[f.srcIndex];
-    const SourceLoader load = pending.load;
-    void* const ctx = pending.loadCtx;
-    pending = Source{};
-    if (!load(ctx, *this, f.srcIndex)) resolveFaces();
+    const uint8_t idx = f.srcIndex;
+    const SourceLoader load = sources_[idx].load;
+    void* const ctx = sources_[idx].loadCtx;
+    sources_[idx] = Source{};
+    if (!load(ctx, *this, idx) || !sources_[idx].present) resolveFaces();
   }
   const Source& s = sources_[f.srcIndex];
   if (!s.present) {

@@ -110,12 +110,14 @@ TEST(ChunkedRead, ReadsEverything) {
   EXPECT_EQ(bytes, fixture());
 }
 
-TEST(ChunkedRead, ShortReadReleasesTheBuffer) {
+// The buffer is the source's reservation: emptied, never released, so a retry allocates nothing.
+TEST(ChunkedRead, ShortReadKeepsTheReservation) {
   FakeFile file;
   file.limit = 10000;
   std::vector<uint8_t> bytes;
   EXPECT_EQ(readChunked(file, fixture().size(), 4096, bytes, [] { return false; }), ChunkedRead::Failed);
-  EXPECT_EQ(bytes.capacity(), 0u);
+  EXPECT_TRUE(bytes.empty());
+  EXPECT_GE(bytes.capacity(), fixture().size());
 }
 
 // Input between chunks drops the preload; the style still loads on its first glyph.
@@ -125,7 +127,7 @@ TEST(ChunkedRead, StoppedPreloadLeavesTheStyleToItsFirstGlyph) {
   int asked = 0;
   EXPECT_EQ(readChunked(file, fixture().size(), 4096, bytes, [&] { return ++asked == 3; }), ChunkedRead::Stopped);
   EXPECT_EQ(file.reads, 2);
-  EXPECT_EQ(bytes.capacity(), 0u);
+  EXPECT_TRUE(bytes.empty());
 
   Loader italic;
   TtfEpdFont font;
@@ -134,4 +136,55 @@ TEST(ChunkedRead, StoppedPreloadLeavesTheStyleToItsFirstGlyph) {
   ASSERT_TRUE(font.load(14));
   ASSERT_NE(glyph(font, EpdFontFamily::ITALIC, 'A'), nullptr);
   EXPECT_EQ(italic.calls, 1);
+}
+
+// One source shared by several fonts (reader face, UI fallbacks, variants), as in SdCardFontSystem:
+// the first font to need the style reads it, the others reuse the bytes or the failure.
+struct SharedSource {
+  enum State { Pending, Loaded, Dropped } state = Pending;
+  bool readFails = false;
+  int reads = 0;
+  static bool load(void* ctx, TtfEpdFont& font, const uint8_t style) {
+    auto* self = static_cast<SharedSource*>(ctx);
+    if (self->state == Pending) {
+      self->reads++;
+      self->state = self->readFails ? Dropped : Loaded;
+    }
+    if (self->state == Dropped) return false;
+    font.addResidentSource(style, fixture().data(), static_cast<uint32_t>(fixture().size()));
+    return true;
+  }
+};
+
+TEST(TtfEpdFontDeferred, FontsSharingASourceReadItOnce) {
+  for (const bool readFails : {false, true}) {
+    SharedSource italic;
+    italic.readFails = readFails;
+    TtfEpdFont reader;
+    TtfEpdFont ui;
+    TtfEpdFont plain;
+    for (TtfEpdFont* font : {&reader, &ui}) {
+      addRegular(*font);
+      font->addDeferredSource(TtfEpdFont::Italic, &SharedSource::load, &italic);
+      ASSERT_TRUE(font->load(14));
+    }
+    addRegular(plain);
+    ASSERT_TRUE(plain.load(14));
+    ASSERT_NE(glyph(reader, EpdFontFamily::ITALIC, 'A'), nullptr);
+    const EpdGlyph* got = glyph(ui, EpdFontFamily::ITALIC, 'A');
+    ASSERT_NE(got, nullptr);
+    EXPECT_EQ(italic.reads, 1);
+    // A dropped style derives in every font that shares it.
+    if (readFails) EXPECT_EQ(got->advanceX, glyph(plain, EpdFontFamily::ITALIC, 'A')->advanceX);
+  }
+}
+
+// A loader that reports success without configuring the style still leaves it derived, not blank.
+TEST(TtfEpdFontDeferred, LoaderThatFillsNothingIsDerived) {
+  TtfEpdFont font;
+  addRegular(font);
+  font.addDeferredSource(
+      TtfEpdFont::Italic, [](void*, TtfEpdFont&, uint8_t) { return true; }, nullptr);
+  ASSERT_TRUE(font.load(14));
+  EXPECT_NE(glyph(font, EpdFontFamily::ITALIC, 'A'), nullptr);
 }
