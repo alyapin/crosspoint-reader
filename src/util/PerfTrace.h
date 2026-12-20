@@ -2,7 +2,7 @@
 
 // Page-turn, screen and boot timings for release builds. Off unless /.crosspoint/perf.on
 // exists; then rows collect in RAM and go to /.crosspoint/perf.csv only while the device
-// is idle, the reader is closing or the device goes to sleep. Off costs one bool check per hook.
+// is idle or before it sleeps. Off costs one bool check per hook.
 
 #include <atomic>
 #include <cinttypes>
