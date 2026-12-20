@@ -1106,7 +1106,4 @@ STR_DRAUGHTS_NO_MOVES: "Ходов не осталось"
 STR_DRAUGHTS_KING_MOVES: "15 ходов одними дамками"
 
 STR_EXPERIMENTS: "Эксперименты"
-STR_EXP_HOME_WITHOUT_HALF: "Домой без очистки экрана"
-STR_EXP_FAST_BOOK_OPEN: "Первая страница без очистки"
 STR_EXP_FAST_WAKE: "Пробуждение без очистки"
-STR_EXP_RELAXED_CADENCE: "Очистка меню раз в 12 экранов"

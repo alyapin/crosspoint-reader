@@ -13,12 +13,13 @@
 #include "CrossPointState.h"
 #endif
 
-// Test-only refresh shortcuts (Settings > System > Experiments). Each skips a
-// HALF on the UC8179 panel and may leave a ghost of the previous image. Outside
-// SOVA_EXPERIMENTS builds every toggle is constant off.
+// Test-only refresh shortcut (Settings > System > Experiments). It skips a HALF
+// on the UC8179 panel and may leave a ghost of the previous image. Outside
+// SOVA_EXPERIMENTS builds it is constant off.
 namespace experiments {
 
-enum Toggle : uint8_t { HomeWithoutHalf = 1, FastBookOpen = 2, FastWake = 4, RelaxedCadence = 8 };
+// Bits 1, 2 and 8 are retired: stored settings may still carry them.
+enum Toggle : uint8_t { FastWake = 4 };
 
 #ifdef SOVA_EXPERIMENTS
 inline bool on(const Toggle toggle) {
@@ -31,10 +32,6 @@ constexpr bool on(Toggle) { return false; }
 constexpr uint32_t sleepSerial() { return 0; }
 inline void nextSleep() {}
 #endif
-
-// RelaxedCadence: the OS screens' HALF every 12 screen changes and 40 updates.
-inline constexpr int kRelaxedScreensPerHalf = 12;
-inline constexpr int kRelaxedUpdatesPerHalf = 40;
 
 // FastWake: trailer after the Quick Resume frame in sleep_frame.bin. The wake
 // seeds the panel's old plane from the frame only when the trailer matches,

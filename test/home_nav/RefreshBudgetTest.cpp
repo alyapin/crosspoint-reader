@@ -10,6 +10,11 @@ constexpr int kUpdates = 20;
 struct Settled : setka::RefreshBudget {
   Settled() : RefreshBudget(kScreens, kUpdates) { screenChange(); }
 };
+
+// The UC8179 limits, set over the constructed ones before each paint.
+struct Uc8179 : Settled {
+  Uc8179() { setLimits(12, 40); }
+};
 }  // namespace
 
 TEST(RefreshBudget, FirstScreenAfterBootIsHalf) {
@@ -61,5 +66,26 @@ TEST(RefreshBudget, UpdateHalfRestartsTheScreenCount) {
   for (int i = 1; i < kScreens; ++i) budget.screenChange();
   for (int i = 0; i < kUpdates; ++i) budget.update();
   EXPECT_TRUE(budget.update());
+  EXPECT_FALSE(budget.screenChange());
+}
+
+TEST(RefreshBudget, Uc8179HalfEveryTwelfthScreenChange) {
+  Uc8179 budget;
+  for (int round = 0; round < 2; ++round) {
+    for (int i = 1; i < 12; ++i) EXPECT_FALSE(budget.screenChange()) << round << ":" << i;
+    EXPECT_TRUE(budget.screenChange()) << round;
+  }
+}
+
+TEST(RefreshBudget, Uc8179HalfAfterFortyUpdates) {
+  Uc8179 budget;
+  for (int i = 0; i < 40; ++i) EXPECT_FALSE(budget.update()) << i;
+  EXPECT_TRUE(budget.update());
+}
+
+TEST(RefreshBudget, ClearedResidueLeavesTheNextScreenFast) {
+  Settled budget;
+  budget.noteResidue();
+  budget.clearResidue();
   EXPECT_FALSE(budget.screenChange());
 }

@@ -111,6 +111,9 @@ class RefreshCadence {
 // of ~10.3 s (6 x 1720 ms), and a typical trip (Home, a tab, a list, back) stays
 // within them.
 constexpr int kScreensPerHalf = 6;
+// UC8179 ghosts less: a HALF every 12 screen changes and every 40 updates.
+constexpr int kUc8179ScreensPerHalf = 12;
+constexpr int kUc8179UpdatesPerHalf = 40;
 
 class ScreenCadence {
  public:

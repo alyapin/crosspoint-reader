@@ -28,7 +28,6 @@
 #include "components/setka/SetkaStyle.h"
 #include "fontIds.h"
 #include "util/BookCacheUtils.h"
-#include "util/Experiments.h"
 
 namespace fui = freeink::ui;
 
@@ -241,7 +240,7 @@ void LibraryListActivity::openSelectedBook() {
 void LibraryListActivity::openBookByPath(const std::string& path) {
   app.clearTapFlash();
   closeIndex();
-  activityManager.goToReader(path, experiments::on(experiments::FastBookOpen));
+  activityManager.goToReader(path, setka::fastBookOpen());
 }
 
 void LibraryListActivity::activateIndex(const int index) {

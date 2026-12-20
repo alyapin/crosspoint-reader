@@ -18,7 +18,6 @@
 #include "components/icons/listIcons.h"
 #include "statsIcons.h"
 #include "util/ButtonNavigator.h"
-#include "util/Experiments.h"
 
 namespace fui = freeink::ui;
 using namespace setka;
@@ -248,7 +247,7 @@ void LibraryShelvesActivity::activateRow(const int index) {
   if (index < 0 || index >= rowCount()) return;
   app.clearTapFlash();
   if (tab != TabShelves) {
-    activityManager.goToReader(books[index].path, experiments::on(experiments::FastBookOpen));
+    activityManager.goToReader(books[index].path, setka::fastBookOpen());
     return;
   }
   if (index == static_cast<int>(shelfRows.size())) {

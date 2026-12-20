@@ -6,7 +6,6 @@
 
 #include "components/UIScale.h"
 #include "components/UITheme.h"
-#include "util/Experiments.h"
 
 namespace setka {
 
@@ -15,25 +14,33 @@ RefreshBudget screenBudget{kScreensPerHalf, kFastUpdatesPerHalf};  // render tas
 
 HalDisplay::RefreshMode modeFor(const bool half) { return half ? HalDisplay::HALF_REFRESH : kUpdateRefresh; }
 
-void applyExperiments() {
-#ifdef SOVA_EXPERIMENTS
-  const bool relaxed = experiments::on(experiments::RelaxedCadence);
-  screenBudget.setLimits(relaxed ? experiments::kRelaxedScreensPerHalf : kScreensPerHalf,
-                         relaxed ? experiments::kRelaxedUpdatesPerHalf : kFastUpdatesPerHalf);
-#endif
+bool uc8179() { return display.getController() == HalDisplay::Controller::UC8179; }
+
+// Per paint: the panel is probed at boot, after static initialization.
+void applyPanelLimits() {
+  if (uc8179()) screenBudget.setLimits(kUc8179ScreensPerHalf, kUc8179UpdatesPerHalf);
 }
 }  // namespace
 
 void noteHeavyResidue() { screenBudget.noteResidue(); }
-void clearHeavyResidue() { screenBudget.clearResidue(); }
+
+void noteReaderPage() {
+  if (uc8179()) {
+    screenBudget.clearResidue();
+  } else {
+    screenBudget.noteResidue();
+  }
+}
+
+bool fastBookOpen() { return uc8179(); }
 
 HalDisplay::RefreshMode ScreenCadence::entry() {
-  applyExperiments();
+  applyPanelLimits();
   return modeFor(screenBudget.screenChange());
 }
 
 HalDisplay::RefreshMode ScreenCadence::update() {
-  applyExperiments();
+  applyPanelLimits();
   return modeFor(screenBudget.update());
 }
 

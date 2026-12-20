@@ -46,10 +46,13 @@ class RefreshBudget {
   std::atomic<bool> residue_{true};
 };
 
-// The screen on the panel leaves heavy residue (a reader page, an image, a game
-// board, the sleep screen): the next OS screen paints HALF.
+// The screen on the panel leaves heavy residue (an image, a game board, the
+// sleep screen): the next OS screen paints HALF.
 void noteHeavyResidue();
-// Experiments: the reader page on the panel needs no HALF on the next OS screen.
-void clearHeavyResidue();
+// A reader page is on the panel: heavy residue, except on UC8179, where the next
+// OS screen paints FAST.
+void noteReaderPage();
+// UC8179: a book opened from the OS screens may paint its first page FAST.
+bool fastBookOpen();
 
 }  // namespace setka

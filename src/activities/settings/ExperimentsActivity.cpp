@@ -15,10 +15,7 @@ struct Row {
 };
 
 constexpr Row ROWS[] = {
-    {StrId::STR_EXP_HOME_WITHOUT_HALF, experiments::HomeWithoutHalf},
-    {StrId::STR_EXP_FAST_BOOK_OPEN, experiments::FastBookOpen},
     {StrId::STR_EXP_FAST_WAKE, experiments::FastWake},
-    {StrId::STR_EXP_RELAXED_CADENCE, experiments::RelaxedCadence},
 };
 }  // namespace
 

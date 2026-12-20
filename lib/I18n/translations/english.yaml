@@ -1106,7 +1106,4 @@ STR_DRAUGHTS_NO_MOVES: "No moves left"
 STR_DRAUGHTS_KING_MOVES: "15 moves with kings only"
 
 STR_EXPERIMENTS: "Experiments"
-STR_EXP_HOME_WITHOUT_HALF: "Home without clean refresh"
-STR_EXP_FAST_BOOK_OPEN: "First page without clean refresh"
 STR_EXP_FAST_WAKE: "Wake without clean refresh"
-STR_EXP_RELAXED_CADENCE: "Clean menus every 12 screens"

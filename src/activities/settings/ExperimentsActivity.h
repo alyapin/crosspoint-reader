@@ -11,7 +11,7 @@ class ExperimentsActivity final : public UiListActivity {
       : UiListActivity("Experiments", renderer, input) {}
 
  private:
-  static constexpr int ROW_COUNT = 4;
+  static constexpr int ROW_COUNT = 1;
 
   freeink::ui::ListItem rows[ROW_COUNT]{};
 
