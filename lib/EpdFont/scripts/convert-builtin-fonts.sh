@@ -7,12 +7,51 @@ cd "$(dirname "$0")"
 READER_FONT_STYLES=("Regular" "Italic" "Bold" "BoldItalic")
 NOTOSANS_FONT_SIZES=(12 14 16 18)
 
+# IPA symbols found in the transcriptions of the Russian, Spanish and English
+# dictionaries (Wiktionary, Mueller, FreeDict), one by one: the whole IPA blocks
+# would cost 2.7 times the flash.
+IPA_INTERVALS=(
+  --additional-intervals 0x250,0x251  # ɐ ɑ
+  --additional-intervals 0x254,0x255  # ɔ ɕ
+  --additional-intervals 0x258,0x25B  # ɘ ə ɚ ɛ
+  --additional-intervals 0x25F,0x25F  # ɟ
+  --additional-intervals 0x261,0x261  # ɡ
+  --additional-intervals 0x263,0x263  # ɣ
+  --additional-intervals 0x266,0x266  # ɦ
+  --additional-intervals 0x268,0x268  # ɨ
+  --additional-intervals 0x26A,0x26B  # ɪ ɫ
+  --additional-intervals 0x26D,0x26D  # ɭ
+  --additional-intervals 0x271,0x272  # ɱ ɲ
+  --additional-intervals 0x275,0x275  # ɵ
+  --additional-intervals 0x278,0x279  # ɸ ɹ
+  --additional-intervals 0x27E,0x27E  # ɾ
+  --additional-intervals 0x282,0x283  # ʂ ʃ
+  --additional-intervals 0x288,0x28A  # ʈ ʉ ʊ
+  --additional-intervals 0x28C,0x28C  # ʌ
+  --additional-intervals 0x28E,0x28E  # ʎ
+  --additional-intervals 0x290,0x292  # ʐ ʑ ʒ
+  --additional-intervals 0x294,0x294  # ʔ
+  --additional-intervals 0x299,0x299  # ʙ
+  --additional-intervals 0x29D,0x29D  # ʝ
+  --additional-intervals 0x2A7,0x2A7  # ʧ
+  --additional-intervals 0x2B0,0x2B2  # ʰ ʱ ʲ
+  --additional-intervals 0x2BC,0x2BC  # ʼ
+  --additional-intervals 0x2C8,0x2C8  # ˈ
+  --additional-intervals 0x2CC,0x2CC  # ˌ
+  --additional-intervals 0x2D0,0x2D0  # ː
+  --additional-intervals 0x2E4,0x2E5  # ˤ ˥
+  --additional-intervals 0x2E7,0x2E7  # ˧
+  --additional-intervals 0x3B2,0x3B2  # β
+  --additional-intervals 0x3B8,0x3B8  # θ
+  --additional-intervals 0x3C7,0x3C7  # χ
+)
+
 for size in ${NOTOSANS_FONT_SIZES[@]}; do
   for style in ${READER_FONT_STYLES[@]}; do
     font_name="notosans_${size}_$(echo $style | tr '[:upper:]' '[:lower:]')"
     font_path="../builtinFonts/source/NotoSans/NotoSans-${style}.ttf"
     output_path="../builtinFonts/${font_name}.h"
-    python fontconvert.py $font_name $size $font_path --2bit --compress --pnum --zopfli > $output_path
+    python fontconvert.py $font_name $size $font_path --2bit --compress --pnum --zopfli "${IPA_INTERVALS[@]}" > $output_path
     echo "Generated $output_path"
   done
 done
