@@ -451,7 +451,8 @@ static void saveSleepFrameBuffer() {
   file.write(renderer.getFrameBuffer(), renderer.getBufferSize());
   // A night-mode frame is on the glass inverted, so it stays unsealed.
   if (experiments::on(experiments::FastWake) && !display.isInverted()) {
-    const auto seal = experiments::sealFrame(renderer.getFrameBuffer(), renderer.getBufferSize());
+    const auto seal =
+        experiments::sealFrame(renderer.getFrameBuffer(), renderer.getBufferSize(), experiments::sleepSerial());
     file.write(&seal, sizeof(seal));
   }
   file.close();
@@ -465,7 +466,7 @@ static bool loadSleepFrameBuffer(bool& sealed) {
   experiments::FrameSeal seal{};
   sealed = experiments::on(experiments::FastWake) && bytesRead == bufferSize &&
            file.read(&seal, sizeof(seal)) == static_cast<int>(sizeof(seal)) &&
-           experiments::sealMatches(seal, display.getFrameBuffer(), bufferSize);
+           experiments::sealMatches(seal, display.getFrameBuffer(), bufferSize, experiments::sleepSerial());
   file.close();
   if (bytesRead != bufferSize) {
     Storage.remove(SLEEP_FRAME_FILE);
@@ -594,6 +595,7 @@ void enterDeepSleep(bool fromTimeout = false) {
   // Every sleep mode leaves a complete retained frame on the e-ink panel. Keep
   // it visible until the first useful reader or home paint replaces it.
   APP_STATE.showBootScreen = false;
+  if (experiments::on(experiments::FastWake)) experiments::nextSleep();
 
   APP_STATE.saveToFile();
 

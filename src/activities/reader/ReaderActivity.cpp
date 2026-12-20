@@ -362,7 +362,11 @@ void ReaderActivity::loop() {
 }
 
 void ReaderActivity::render(RenderLock&&) {
-  if (!experiments::on(experiments::HomeWithoutHalf)) setka::noteHeavyResidue();
+  if (experiments::on(experiments::HomeWithoutHalf)) {
+    setka::clearHeavyResidue();
+  } else {
+    setka::noteHeavyResidue();
+  }
 #if CROSSPOINT_BRIGHTNESS_SWIPE
   if (renderBrightnessOverlay()) return;
 #endif

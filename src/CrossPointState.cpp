@@ -53,6 +53,9 @@ void CrossPointState::toJson(JsonDocument& doc) const {
   doc["readerActivityLoadCount"] = readerActivityLoadCount;
   doc["lastSleepFromReader"] = lastSleepFromReader;
   doc["showBootScreen"] = showBootScreen;
+#ifdef SOVA_EXPERIMENTS
+  doc["sleepSerial"] = sleepSerial;
+#endif
 }
 
 bool CrossPointState::fromJson(JsonVariantConst doc) {
@@ -90,5 +93,8 @@ bool CrossPointState::fromJson(JsonVariantConst doc) {
   readerActivityLoadCount = doc["readerActivityLoadCount"] | static_cast<uint8_t>(0);
   lastSleepFromReader = doc["lastSleepFromReader"] | false;
   showBootScreen = doc["showBootScreen"] | true;
+#ifdef SOVA_EXPERIMENTS
+  sleepSerial = doc["sleepSerial"] | static_cast<uint32_t>(0);
+#endif
   return true;
 }

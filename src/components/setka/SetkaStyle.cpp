@@ -25,6 +25,7 @@ void applyExperiments() {
 }  // namespace
 
 void noteHeavyResidue() { screenBudget.noteResidue(); }
+void clearHeavyResidue() { screenBudget.clearResidue(); }
 
 HalDisplay::RefreshMode ScreenCadence::entry() {
   applyExperiments();

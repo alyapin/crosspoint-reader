@@ -24,33 +24,40 @@ struct Relaxed : setka::RefreshBudget {
 
 static_assert(!experiments::on(experiments::HomeWithoutHalf) && !experiments::on(experiments::FastBookOpen) &&
               !experiments::on(experiments::FastWake) && !experiments::on(experiments::RelaxedCadence));
-static_assert(sizeof(experiments::FrameSeal) == 12);
+static_assert(sizeof(experiments::FrameSeal) == 16);
+static_assert(experiments::sleepSerial() == 0);
 
 TEST(FrameSeal, MatchesTheFrameItSealed) {
   const auto bytes = frame();
-  const auto seal = experiments::sealFrame(bytes.data(), kFrameSize);
-  EXPECT_TRUE(experiments::sealMatches(seal, bytes.data(), kFrameSize));
+  const auto seal = experiments::sealFrame(bytes.data(), kFrameSize, 7);
+  EXPECT_TRUE(experiments::sealMatches(seal, bytes.data(), kFrameSize, 7));
 }
 
 TEST(FrameSeal, RejectsAChangedByte) {
   auto bytes = frame();
-  const auto seal = experiments::sealFrame(bytes.data(), kFrameSize);
+  const auto seal = experiments::sealFrame(bytes.data(), kFrameSize, 7);
   bytes[kFrameSize / 2] ^= 0x01;
-  EXPECT_FALSE(experiments::sealMatches(seal, bytes.data(), kFrameSize));
+  EXPECT_FALSE(experiments::sealMatches(seal, bytes.data(), kFrameSize, 7));
 }
 
 TEST(FrameSeal, RejectsAnotherSize) {
   const auto bytes = frame();
-  const auto seal = experiments::sealFrame(bytes.data(), kFrameSize - 100);
-  EXPECT_FALSE(experiments::sealMatches(seal, bytes.data(), kFrameSize));
+  const auto seal = experiments::sealFrame(bytes.data(), kFrameSize - 100, 7);
+  EXPECT_FALSE(experiments::sealMatches(seal, bytes.data(), kFrameSize, 7));
+}
+
+TEST(FrameSeal, RejectsAFrameFromAnotherSleep) {
+  const auto bytes = frame();
+  const auto seal = experiments::sealFrame(bytes.data(), kFrameSize, 7);
+  EXPECT_FALSE(experiments::sealMatches(seal, bytes.data(), kFrameSize, 8));
 }
 
 TEST(FrameSeal, RejectsAMissingTrailer) {
   const auto bytes = frame();
-  EXPECT_FALSE(experiments::sealMatches(experiments::FrameSeal{}, bytes.data(), kFrameSize));
-  auto seal = experiments::sealFrame(bytes.data(), kFrameSize);
+  EXPECT_FALSE(experiments::sealMatches(experiments::FrameSeal{}, bytes.data(), kFrameSize, 7));
+  auto seal = experiments::sealFrame(bytes.data(), kFrameSize, 7);
   seal.magic = 0;
-  EXPECT_FALSE(experiments::sealMatches(seal, bytes.data(), kFrameSize));
+  EXPECT_FALSE(experiments::sealMatches(seal, bytes.data(), kFrameSize, 7));
 }
 
 TEST(RelaxedCadence, HalfEveryTwelfthScreenChange) {
@@ -80,4 +87,13 @@ TEST(RelaxedCadence, TurningItOffRestoresSixScreens) {
   EXPECT_TRUE(budget.screenChange());
   for (int i = 1; i < 6; ++i) EXPECT_FALSE(budget.screenChange()) << i;
   EXPECT_TRUE(budget.screenChange());
+}
+
+TEST(HomeWithoutHalf, ClearedResidueLeavesTheFirstScreenFast) {
+  setka::RefreshBudget budget(6, 20);
+  budget.clearResidue();
+  EXPECT_FALSE(budget.screenChange());
+  budget.noteResidue();
+  budget.clearResidue();
+  EXPECT_FALSE(budget.screenChange());
 }
