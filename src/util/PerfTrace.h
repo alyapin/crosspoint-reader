@@ -25,7 +25,7 @@ struct Row {
   uint32_t startMs = 0;  // render start
   uint32_t glassMs = 0;  // the page's last waveform done
   // Stage durations in ms; columns of the same names in the CSV. A gray pass skipped for a queued turn
-  // shows as gray_show=0 with cleanup>0 (the baseline resync).
+  // shows as gray_show=0 on an anti-aliased page; cleanup is the baseline resync, ~0 on UC8179.
   uint32_t load = 0, prewarm = 0, bw = 0, display = 0, wait = 0, gray = 0, grayShow = 0, cleanup = 0, save = 0;
 };
 

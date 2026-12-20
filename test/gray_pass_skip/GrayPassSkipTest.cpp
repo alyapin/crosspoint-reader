@@ -69,3 +69,14 @@ TEST(GrayPassSkip, NoRepaintWhileATurnIsComing) {
   EXPECT_FALSE(repaintSkippedGrays(true, turns, true, false));
   EXPECT_FALSE(repaintSkippedGrays(false, turns, false, false));
 }
+
+// The UC8179's B/W base returns once its waveform is over, with both RAM planes on the page.
+TEST(GrayPassSkip, Uc8179BlockingBaseSkips) {
+  EXPECT_TRUE(grayPassSkippableBase(false, true, false));
+  EXPECT_FALSE(grayPassSkippableBase(false, true, true));
+}
+
+TEST(GrayPassSkip, OtherBlockingBasesKeepTheirPass) {
+  EXPECT_FALSE(grayPassSkippableBase(false, false, false));
+  EXPECT_TRUE(grayPassSkippableBase(true, false, false));
+}

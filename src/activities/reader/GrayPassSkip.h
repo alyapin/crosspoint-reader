@@ -3,10 +3,16 @@
 #include "PageTurnQueue.h"
 
 // An anti-aliased page drops its gray pass while another turn is queued: the next page normally replaces
-// it at once, so only the last page of a burst keeps its grays. Only on the async B/W base, a plain
-// refresh whose baseline the cleanup rebuilds; a dedicated grayscale base waveform keeps its pass.
-inline bool skipGrayPassForQueuedTurn(const bool asyncBwBase, const PageTurnQueue& turns) {
-  return asyncBwBase && turns.pending();
+// it at once, so only the last page of a burst keeps its grays. Only on a plain B/W base whose baseline
+// the cleanup rebuilds; a dedicated grayscale base waveform keeps its pass.
+inline bool skipGrayPassForQueuedTurn(const bool skippableBase, const PageTurnQueue& turns) {
+  return skippableBase && turns.pending();
+}
+
+// The UC8179's B/W base blocks until its waveform is over and leaves both RAM planes on the page, so its
+// text pages skip too; the cleanup finds the baseline already in sync.
+inline bool grayPassSkippableBase(const bool asyncBwBase, const bool uc8179, const bool pageHasImages) {
+  return asyncBwBase || (uc8179 && !pageHasImages);
 }
 
 // The queued turn never came (an opposite press cancelled it, or a menu cleared the queue): once the
