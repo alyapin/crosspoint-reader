@@ -943,7 +943,7 @@ Installed families appear in **Settings → Reader → Text Settings → Reader 
 
 ### 8.9 Screen Refresh
 
-Sova screens (Home, its Library tabs and shelves, Statistics, More and the game lists) change with a fast refresh. To clear ghosting, a full clean refresh comes every sixth screen change, after 20 updates on one screen, and on the first screen after a book page, a picture, a game or the sleep screen. On X4 Pro panels with the UC8179 controller (the `panel` column of `perf.csv` names yours) it comes every 12th screen change and after 40 updates, Home after a book and the first page of a book you have opened before use a fast refresh instead, and menu screens draw without waiting for the previous refresh to finish: a tap during a refresh is drawn as soon as the panel is free.
+Sova screens (Home, its Library tabs and shelves, Statistics, More and the game lists) change with a fast refresh. To clear ghosting, a full clean refresh comes every sixth screen change, after 20 updates on one screen, and on the first screen after a book page, a picture, a game or the sleep screen. On X4 Pro panels with the UC8179 controller (the `panel` column of `perf.csv` names yours) it comes every 12th screen change and after 40 updates, Home after a book and the first page of a book you have opened before (unless Refresh Frequency is 1 page) use a fast refresh instead, and menu screens draw without waiting for the previous refresh to finish: a tap during a refresh is drawn as soon as the panel is free.
 
 ### 8.10 Next Chapter in the Background
 

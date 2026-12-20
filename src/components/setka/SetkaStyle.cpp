@@ -4,6 +4,7 @@
 
 #include <algorithm>
 
+#include "CrossPointSettings.h"
 #include "components/UIScale.h"
 #include "components/UITheme.h"
 
@@ -14,25 +15,25 @@ RefreshBudget screenBudget{kScreensPerHalf, kFastUpdatesPerHalf};  // render tas
 
 HalDisplay::RefreshMode modeFor(const bool half) { return half ? HalDisplay::HALF_REFRESH : kUpdateRefresh; }
 
-bool uc8179() { return display.getController() == HalDisplay::Controller::UC8179; }
+bool proUc8179() { return BoardConfig::isX4Pro() && display.getController() == HalDisplay::Controller::UC8179; }
 
 // Per paint: the panel is probed at boot, after static initialization.
 void applyPanelLimits() {
-  if (uc8179()) screenBudget.setLimits(kUc8179ScreensPerHalf, kUc8179UpdatesPerHalf);
+  if (proUc8179()) screenBudget.setLimits(kUc8179ScreensPerHalf, kUc8179UpdatesPerHalf);
 }
 }  // namespace
 
 void noteHeavyResidue() { screenBudget.noteResidue(); }
 
 void noteReaderPage() {
-  if (uc8179()) {
+  if (proUc8179()) {
     screenBudget.clearResidue();
   } else {
     screenBudget.noteResidue();
   }
 }
 
-bool fastBookOpen() { return uc8179(); }
+bool fastBookOpen() { return proUc8179() && SETTINGS.getRefreshFrequency() > 1; }
 
 HalDisplay::RefreshMode ScreenCadence::entry() {
   applyPanelLimits();
