@@ -7,6 +7,7 @@
 #include "util/PerfTrace.h"
 
 using perftrace::Kind;
+using perftrace::Mode;
 using perftrace::Ring;
 using perftrace::Row;
 using perftrace::TurnInput;
@@ -19,7 +20,7 @@ Row rowAt(const uint32_t inputMs) {
 }
 
 std::string format(const Row& r) {
-  char buf[192];
+  char buf[perftrace::LINE_BYTES];
   const size_t n = perftrace::formatRow(buf, sizeof(buf), r);
   return std::string(buf, n);
 }
@@ -89,7 +90,7 @@ TEST(PerfTraceRing, WrapsAfterDraining) {
 TEST(PerfTraceCsv, TurnRow) {
   Row r;
   r.kind = Kind::Turn;
-  r.half = false;
+  r.mode = Mode::Fast;
   r.mhz = 160;
   r.spiMhz = 16;
   r.panel = "SSD1677";
@@ -105,21 +106,21 @@ TEST(PerfTraceCsv, TurnRow) {
   r.cleanup = 39;
   r.save = 22;
   r.glassMs = 1900;
-  EXPECT_EQ(format(r), "turn,1000,1012,9,31,48,40,410,95,230,39,22,900,fast,160,16,SSD1677\n");
+  EXPECT_EQ(format(r), "turn,1000,1012,9,31,48,40,410,95,230,39,22,900,fast,160,16,SSD1677,\n");
 }
 
 // Open rows count from reader entry, wake rows from boot (0).
 TEST(PerfTraceCsv, OpenAndWakeRows) {
   Row r;
   r.kind = Kind::Open;
-  r.half = true;
+  r.mode = Mode::Half;
   r.inputMs = 5000;
   r.startMs = 5600;
   r.glassMs = 7300;
-  EXPECT_EQ(format(r), "open,5000,5600,0,0,0,0,0,0,0,0,0,2300,half,0,0,\n");
+  EXPECT_EQ(format(r), "open,5000,5600,0,0,0,0,0,0,0,0,0,2300,half,0,0,,\n");
   r.kind = Kind::Wake;
   r.inputMs = 0;
-  EXPECT_EQ(format(r), "wake,0,5600,0,0,0,0,0,0,0,0,0,7300,half,0,0,\n");
+  EXPECT_EQ(format(r), "wake,0,5600,0,0,0,0,0,0,0,0,0,7300,half,0,0,,\n");
 }
 
 TEST(PerfTraceCsv, RowMatchesHeader) {
@@ -130,6 +131,9 @@ TEST(PerfTraceCsv, RowMatchesHeader) {
   r.load = r.prewarm = r.bw = r.display = r.wait = r.gray = r.grayShow = r.cleanup = r.save = UINT32_MAX;
   r.mhz = r.spiMhz = UINT16_MAX;
   r.panel = "UC8279C";
+  r.kind = Kind::Screen;
+  r.mode = Mode::Full;
+  std::memset(r.name, 'x', sizeof(r.name) - 1);
   const std::string line = format(r);
   ASSERT_FALSE(line.empty());
   EXPECT_EQ(line.back(), '\n');
@@ -141,7 +145,41 @@ TEST(PerfTraceCsv, GlassNeverNegative) {
   Row r;
   r.inputMs = 2000;
   r.glassMs = 1500;
-  EXPECT_EQ(format(r), "turn,2000,0,0,0,0,0,0,0,0,0,0,0,fast,0,0,\n");
+  EXPECT_EQ(format(r), "turn,2000,0,0,0,0,0,0,0,0,0,0,0,fast,0,0,,\n");
+}
+
+// A screen row counts from the screen change; bw is the drawing before the refresh.
+TEST(PerfTraceCsv, ScreenRow) {
+  perftrace::Frame f;
+  std::strcpy(f.name, "Home");
+  f.visit = 3;
+  f.inputMs = 1000;
+  f.startMs = 1100;
+  const perftrace::Displays d{1, 1150, 760, Mode::Fast};
+  EXPECT_EQ(format(perftrace::screenRow(f, d, 1920)), "screen,1000,1100,0,0,50,760,0,0,0,0,0,920,fast,0,0,,Home\n");
+}
+
+// Boot stages telescope from the storage mount start to the end of setup; display, glass and mode
+// come from the first frame.
+TEST(PerfTraceCsv, BootRow) {
+  perftrace::Frame f;
+  std::strcpy(f.name, "Reader");
+  f.startMs = 900;
+  Row frame = perftrace::screenRow(f, {2, 950, 1930, Mode::Half}, 2900);
+  frame.mhz = 240;
+  frame.spiMhz = 16;
+  frame.panel = "UC8179";
+  const perftrace::Boot boot{"power", 120, 85, 300, 210, 190};
+  EXPECT_EQ(format(perftrace::bootRow(boot, frame)),
+            "boot,0,120,85,300,210,1930,190,0,0,0,0,2900,half,240,16,UC8179,power\n");
+}
+
+TEST(PerfTraceCsv, LongNameIsCut) {
+  perftrace::Frame f;
+  std::snprintf(f.name, sizeof(f.name), "%s", "EpubReaderPercentSelection");
+  const Row r = perftrace::screenRow(f, {1, 0, 0, Mode::Full}, 0);
+  EXPECT_STREQ(r.name, "EpubReaderPercentSelect");
+  EXPECT_EQ(format(r), "screen,0,0,0,0,0,0,0,0,0,0,0,0,full,0,0,,EpubReaderPercentSelect\n");
 }
 
 TEST(PerfTraceCsv, TooSmallBufferWritesNothing) {
@@ -268,6 +306,33 @@ TEST(PerfTraceAppend, OlderHeaderRotatesOut) {
   for (size_t start = 0, end; (end = file.data.find('\n', start)) != std::string::npos; start = end + 1) {
     EXPECT_EQ(commas(file.data.substr(start, end - start)), commas(perftrace::CSV_HEADER));
   }
+}
+
+// The first painted frame after boot closes the boot row, once; a frame that refreshed nothing does not count.
+TEST(PerfTraceFrames, FirstSinceBootOnce) {
+  perftrace::Frames frames;
+  EXPECT_FALSE(frames.firstSinceBoot({0, 0, 0, Mode::Fast}));
+  EXPECT_TRUE(frames.firstSinceBoot({1, 0, 0, Mode::Fast}));
+  EXPECT_FALSE(frames.firstSinceBoot({1, 0, 0, Mode::Fast}));
+}
+
+// Each screen visit after the boot screen (visit 0, the boot row's) gives one row; later frames of
+// the visit (cursor moves) and the book reader's frames give none.
+TEST(PerfTraceFrames, FirstOfEachVisit) {
+  perftrace::Frames frames;
+  const perftrace::Displays shown{1, 0, 0, Mode::Fast};
+  perftrace::Frame f;
+  EXPECT_FALSE(frames.firstOfVisit(f, shown));
+  f.visit = 1;
+  EXPECT_FALSE(frames.firstOfVisit(f, {0, 0, 0, Mode::Fast}));
+  EXPECT_TRUE(frames.firstOfVisit(f, shown));
+  EXPECT_FALSE(frames.firstOfVisit(f, shown));
+  f.visit = 2;
+  f.reader = true;
+  EXPECT_FALSE(frames.firstOfVisit(f, shown));
+  f.visit = 3;
+  f.reader = false;
+  EXPECT_TRUE(frames.firstOfVisit(f, shown));
 }
 
 TEST(PerfTraceInput, TurnPublishesItsPress) {

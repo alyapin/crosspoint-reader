@@ -10,6 +10,7 @@
 #include <VectorFontSupport.h>
 
 #include <algorithm>
+#include <optional>
 
 #include "Activity.h"
 #include "CrossPointSettings.h"
@@ -35,6 +36,7 @@
 #include "util/BmpViewerActivity.h"
 #include "util/FrontlightPanelActivity.h"
 #include "util/FullScreenMessageActivity.h"
+#include "util/PerfTrace.h"
 
 static portMUX_TYPE activityManagerSpinlock = portMUX_INITIALIZER_UNLOCKED;
 
@@ -95,10 +97,41 @@ void ActivityManager::renderTaskLoop() {
       const uint32_t renderingVisit = screenVisit;
       // The reader runs its own refresh pipeline.
       renderer.setDeferRefresh(!currentActivity->isReaderActivity());
+      const bool traced = perftrace::enabled;
+      renderer.setDisplayLogging(traced);
+      perftrace::Frame frame;
+      if (traced) {
+        snprintf(frame.name, sizeof(frame.name), "%s", currentActivity->name.c_str());
+        frame.reader = currentActivity->asReader() != nullptr;
+        frame.visit = renderingVisit;
+        frame.inputMs = visitStartMs;
+        frame.startMs = millis();
+        renderer.takeDisplayLog();
+      }
       currentActivity->render(std::move(lock));
       deferredRefresh = renderer.refreshDeferred();
       renderer.setDeferRefresh(false);
       paintedVisit.store(renderingVisit, std::memory_order_release);
+      if (traced) {
+        uint32_t endMs = millis();
+        uint32_t deferredMs = 0;
+        // A deferred refresh is on the glass when the panel finishes it. Wait for that with the lock free,
+        // as the next update would; a screen change first leaves the rest to its own display calls.
+        if (deferredRefresh) {
+          lock.unlock();
+          waitOutDeferredRefresh();
+          deferredMs = millis() - endMs;
+          endMs += deferredMs;
+        }
+        std::optional<RenderLock> relock;
+        if (!lock.ownsLock()) relock.emplace();
+        auto log = renderer.takeDisplayLog();
+        log.totalMs += deferredMs;
+        const perftrace::Mode mode = log.mode == HalDisplay::FULL_REFRESH   ? perftrace::Mode::Full
+                                     : log.mode == HalDisplay::HALF_REFRESH ? perftrace::Mode::Half
+                                                                            : perftrace::Mode::Fast;
+        perftrace::framePainted(frame, {log.count, log.firstStartMs, log.totalMs, mode}, endMs);
+      }
     }
     // Notify any task blocked in requestUpdateAndWait() that the render is done.
     TaskHandle_t waiter = nullptr;
@@ -121,6 +154,12 @@ void ActivityManager::renderTaskLoop() {
 // An update to the screen still refreshing waits for the panel with the lock
 // free, so input meanwhile lands in this frame instead of queueing another.
 void ActivityManager::awaitDeferredRefresh() {
+  // The render that follows covers every update requested while waiting.
+  if (waitOutDeferredRefresh()) ulTaskNotifyTake(pdTRUE, 0);
+}
+
+// True when it waited: the painted screen's refresh was still running and no other screen was due.
+bool ActivityManager::waitOutDeferredRefresh() {
   bool waited = false;
   while (true) {
     {
@@ -130,8 +169,7 @@ void ActivityManager::awaitDeferredRefresh() {
     waited = true;
     vTaskDelay(pdMS_TO_TICKS(5));
   }
-  // The render that follows covers every update requested while waiting.
-  if (waited) ulTaskNotifyTake(pdTRUE, 0);
+  return waited;
 }
 
 void ActivityManager::loop() {
@@ -189,11 +227,13 @@ void ActivityManager::loop() {
     }
   }
 
+  navigating = true;
   while (pendingAction != PendingAction::None) {
     // The page turner's radio gives its heap back before the next screen allocates. Its teardown
     // can span loop passes and runs outside the render lock.
     if (pendingAction != PendingAction::ReplaceForSleep &&
         !bleturner::beforeScreenChange(0, pendingActivity && pendingActivity->isReaderActivity())) {
+      navigating = false;
       return;
     }
     if (pendingAction == PendingAction::Pop) {
@@ -207,6 +247,7 @@ void ActivityManager::loop() {
       }
 
       ++screenVisit;
+      visitStartMs = pendingSinceMs;
       ActivityResult pendingResult = std::move(currentActivity->result);
 
       // Destroy the current activity
@@ -264,6 +305,7 @@ void ActivityManager::loop() {
         LOG_DBG("ACT", "Pushed to activity stack, new size = %zu", stackActivities.size());
       }
       ++screenVisit;
+      visitStartMs = pendingSinceMs;
       pendingAction = PendingAction::None;
       currentActivity = std::move(pendingActivity);
 
@@ -274,6 +316,7 @@ void ActivityManager::loop() {
       continue;
     }
   }
+  navigating = false;
 
   if (requestedUpdate.exchange(false)) notifyRenderTask();
 }
@@ -303,6 +346,7 @@ void ActivityManager::replaceActivity(std::unique_ptr<Activity>&& newActivity) {
     // Defer launch if we're currently in an activity, to avoid deleting the current activity
     // leading to the "delete this" problem
     pendingActivity = std::move(newActivity);
+    if (pendingAction == PendingAction::None && !navigating) pendingSinceMs = perftrace::now();
     pendingAction = PendingAction::Replace;
   } else {
     // No current activity, safe to launch immediately
@@ -447,6 +491,7 @@ void ActivityManager::pushActivity(std::unique_ptr<Activity>&& activity) {
     pendingActivity.reset();
   }
   pendingActivity = std::move(activity);
+  if (pendingAction == PendingAction::None && !navigating) pendingSinceMs = perftrace::now();
   pendingAction = PendingAction::Push;
 }
 
@@ -457,6 +502,7 @@ void ActivityManager::popActivity() {
     LOG_ERR("ACT", "pendingActivity while popActivity is not expected");
     pendingActivity.reset();
   }
+  if (pendingAction == PendingAction::None && !navigating) pendingSinceMs = perftrace::now();
   pendingAction = PendingAction::Pop;
 }
 

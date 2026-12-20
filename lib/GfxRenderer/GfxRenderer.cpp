@@ -1817,31 +1817,48 @@ HalDisplay::RefreshMode GfxRenderer::applyPromotedRefresh(const HalDisplay::Refr
   return promotedRefresh_;
 }
 
+void GfxRenderer::logDisplay(const HalDisplay::RefreshMode mode, const uint32_t startMs, const bool refreshed) const {
+  if (!displayLog_.started) displayLog_.firstStartMs = startMs;
+  displayLog_.started = true;
+  if (mode < displayLog_.mode) displayLog_.mode = mode;
+  if (refreshed) displayLog_.count++;
+  displayLog_.totalMs += millis() - startMs;
+}
+
 void GfxRenderer::displayBuffer(HalDisplay::RefreshMode refreshMode) const {
-  auto elapsed = millis() - start_ms;
+  const uint32_t startMs = millis();
+  auto elapsed = startMs - start_ms;
   LOG_DBG("GFX", "Time = %lu ms from clearScreen to displayBuffer", elapsed);
   refreshMode = applyPromotedRefresh(refreshMode);
 #ifndef SIMULATOR
   if (deferRefresh && !fadingFix && display.displayBufferDeferred(refreshMode)) {
     refreshDeferred_ = true;
+    if (displayLogging_) logDisplay(refreshMode, startMs);
     return;
   }
 #endif
   display.displayBuffer(refreshMode, fadingFix);
+  if (displayLogging_) logDisplay(refreshMode, startMs);
 }
 
 void GfxRenderer::displayBufferAsync(HalDisplay::RefreshMode refreshMode) const {
+  const uint32_t startMs = displayLogging_ ? millis() : 0;
   refreshMode = applyPromotedRefresh(refreshMode);
   // The async path has no turn-off-screen hook, which the sunlight fading fix
   // relies on; keep those users on the blocking path.
   if (fadingFix) {
     display.displayBuffer(refreshMode, fadingFix);
-    return;
+  } else {
+    display.displayBufferAsync(refreshMode);
   }
-  display.displayBufferAsync(refreshMode);
+  if (displayLogging_) logDisplay(refreshMode, startMs);
 }
 
-void GfxRenderer::waitRefreshComplete() const { display.waitRefreshComplete(); }
+void GfxRenderer::waitRefreshComplete() const {
+  const uint32_t startMs = displayLogging_ ? millis() : 0;
+  display.waitRefreshComplete();
+  if (displayLogging_) logDisplay(HalDisplay::FAST_REFRESH, startMs, false);
+}
 
 bool GfxRenderer::refreshBusy() const {
 #ifdef SIMULATOR
@@ -2480,20 +2497,30 @@ size_t GfxRenderer::getBufferSize() const { return frameBufferSize; }
 // void GfxRenderer::grayscaleRevert() const { display.grayscaleRevert(); }
 
 void GfxRenderer::displayGrayscaleBase(HalDisplay::RefreshMode fallback) const {
+  const uint32_t startMs = displayLogging_ ? millis() : 0;
   absoluteGrayPlanes = false;
-  display.displayGrayscaleBase(applyPromotedRefresh(fallback), fadingFix);
+  fallback = applyPromotedRefresh(fallback);
+  display.displayGrayscaleBase(fallback, fadingFix);
+  if (displayLogging_) logDisplay(fallback, startMs, !display.combinesGrayscaleBase());
 }
 
 bool GfxRenderer::displayGrayscaleBase(HalDisplay::GrayscaleMode mode, HalDisplay::RefreshMode fallback) const {
+  const uint32_t startMs = displayLogging_ ? millis() : 0;
   absoluteGrayPlanes = false;
-  if (!display.displayGrayscaleBase(mode, promotedRefreshPending_ ? promotedRefresh_ : fallback, fadingFix))
-    return false;
+  if (promotedRefreshPending_) fallback = promotedRefresh_;
+  if (!display.displayGrayscaleBase(mode, fallback, fadingFix)) return false;
   promotedRefreshPending_ = false;
   absoluteGrayPlanes = mode != HalDisplay::GrayscaleMode::Overlay;
+  if (displayLogging_)
+    logDisplay(fallback, startMs, display.grayscaleCapabilities(mode).base != HalDisplay::GrayscaleBase::Combined);
   return true;
 }
 
-void GfxRenderer::preconditionGrayscale() const { display.preconditionGrayscale(); }
+void GfxRenderer::preconditionGrayscale() const {
+  const uint32_t startMs = displayLogging_ ? millis() : 0;
+  display.preconditionGrayscale();
+  if (displayLogging_) logDisplay(HalDisplay::FAST_REFRESH, startMs);
+}
 
 void GfxRenderer::preconditionGrayscale(int x, int y, int w, int h) const {
   if (w <= 0 || h <= 0) return;
@@ -2509,8 +2536,10 @@ void GfxRenderer::preconditionGrayscale(int x, int y, int w, int h) const {
   if (x1 >= panelWidth) x1 = panelWidth - 1;
   if (y1 >= panelHeight) y1 = panelHeight - 1;
   if (x1 < x0 || y1 < y0) return;
+  const uint32_t startMs = displayLogging_ ? millis() : 0;
   display.preconditionGrayscale(static_cast<uint16_t>(x0), static_cast<uint16_t>(y0),
                                 static_cast<uint16_t>(x1 - x0 + 1), static_cast<uint16_t>(y1 - y0 + 1));
+  if (displayLogging_) logDisplay(HalDisplay::FAST_REFRESH, startMs);
 }
 
 void GfxRenderer::copyGrayscaleLsbBuffers() const { display.copyGrayscaleLsbBuffers(frameBuffer); }
@@ -2518,8 +2547,10 @@ void GfxRenderer::copyGrayscaleLsbBuffers() const { display.copyGrayscaleLsbBuff
 void GfxRenderer::copyGrayscaleMsbBuffers() const { display.copyGrayscaleMsbBuffers(frameBuffer); }
 
 void GfxRenderer::displayGrayBuffer() const {
+  const uint32_t startMs = displayLogging_ ? millis() : 0;
   display.displayGrayBuffer(fadingFix);
   absoluteGrayPlanes = false;
+  if (displayLogging_) logDisplay(HalDisplay::FAST_REFRESH, startMs);
 }
 
 void GfxRenderer::setRenderMode(RenderMode mode) {

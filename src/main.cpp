@@ -615,6 +615,11 @@ void enterDeepSleep(bool fromTimeout = false) {
   const bool wakeOnHeldButton = false;
 #endif
 
+  if (perftrace::enabled) {
+    RenderLock lock;
+    perftrace::flush();
+  }
+
   halTiltSensor.deepSleep();
   display.deepSleep();
   Storage.prepareForDeepSleep();
@@ -769,6 +774,7 @@ void setup() {
 
   // SD Card Initialization
   // We need 6 open files concurrently when parsing a new chapter
+  const uint32_t sdStartMs = millis();
   if (!Storage.begin()) {
     LOG_ERR("MAIN", "SD card initialization failed");
     setupDisplayAndFonts(isSilentReboot);
@@ -776,6 +782,7 @@ void setup() {
     return;
   }
 
+  const uint32_t sdMountedMs = millis();
   HalSystem::checkPanic();
   perftrace::refresh();
 
@@ -886,7 +893,9 @@ void setup() {
   bool allowFastInitialReaderRefresh = false;
   bool needsWakeRefresh = false;
 
+  const uint32_t storesDoneMs = millis();
   setupDisplayAndFonts(resume != BootResume::Splash);
+  const uint32_t fontsDoneMs = millis();
 
   switch (resume) {
     case BootResume::Silent:
@@ -962,6 +971,14 @@ void setup() {
   // Screenshot builds open chess at boot: PLATFORMIO_BUILD_FLAGS=-DCROSSPOINT_CHESS_STANDALONE.
   activityManager.replaceActivity(openChess(renderer, mappedInputManager));
 #endif
+
+  const char* bootCause = isSilentReboot                                         ? "restart"
+                          : wakeupReason == HalGPIO::WakeupReason::PowerButton   ? "power"
+                          : wakeupReason == HalGPIO::WakeupReason::AfterUSBPower ? "usb"
+                          : wakeupReason == HalGPIO::WakeupReason::AfterFlash    ? "flash"
+                                                                                 : "other";
+  perftrace::noteBoot({bootCause, sdStartMs, sdMountedMs - sdStartMs, storesDoneMs - sdMountedMs,
+                       fontsDoneMs - storesDoneMs, millis() - fontsDoneMs});
 
   if (resume == BootResume::Silent) {
     // Block until the first paint physically completes. refreshDisplay()
@@ -1290,6 +1307,11 @@ void loop() {
       // The next pass reads the input that stopped the build, before any idle wait.
       if (outcome == IdleIndexBuild::Outcome::Interrupted) return;
     }
+  }
+
+  if (perftrace::enabled && millis() - lastActivityTime >= perftrace::FLUSH_IDLE_MS && !gpio.rawInputActive()) {
+    RenderLock lock(RenderLock::Mode::Try);
+    if (lock.ownsLock() && !activityManager.isRenderQueued()) perftrace::flush();
   }
 
   const unsigned long loopDuration = millis() - loopStartTime;

@@ -85,6 +85,27 @@ class GfxRenderer {
   // Swap in (and clear) the promoted mode, if one is pending.
   HalDisplay::RefreshMode applyPromotedRefresh(HalDisplay::RefreshMode refreshMode) const;
 
+ public:
+  // Panel refreshes since the last takeDisplayLog(), for the perf trace.
+  struct DisplayLog {
+    bool started = false;
+    uint16_t count = 0;  // panel refreshes; a base the gray pass completes is not one
+    uint32_t firstStartMs = 0;
+    uint32_t totalMs = 0;                                     // time spent in the display calls
+    HalDisplay::RefreshMode mode = HalDisplay::FAST_REFRESH;  // the heaviest
+  };
+  void setDisplayLogging(const bool on) { displayLogging_ = on; }
+  DisplayLog takeDisplayLog() const {
+    const DisplayLog log = displayLog_;
+    displayLog_ = {};
+    return log;
+  }
+
+ private:
+  bool displayLogging_ = false;
+  mutable DisplayLog displayLog_;
+  void logDisplay(HalDisplay::RefreshMode mode, uint32_t startMs, bool refreshed = true) const;
+
   // Tiled grayscale strip target. When active, drawPixel()/clearScreen()
   // operate on a caller-owned scratch holding one horizontal band of physical
   // rows [_stripY0, _stripY0 + _stripRows) (panelWidthBytes wide) instead of
