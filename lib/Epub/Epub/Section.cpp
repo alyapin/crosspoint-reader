@@ -11,6 +11,7 @@
 #include <algorithm>
 
 #include "Epub/css/CssParser.h"
+#include "HtmlCacheFill.h"
 #include "Page.h"
 #include "hyphenation/Hyphenator.h"
 #include "parsers/ChapterHtmlSlimParser.h"
@@ -303,7 +304,7 @@ bool Section::createSectionFile(const ReaderRenderSpec& spec, const std::functio
 }
 
 bool Section::startBuild(const ReaderRenderSpec& spec, const std::function<void()>& popupFn,
-                         const bool releaseFontCaches) {
+                         const bool releaseFontCaches, bool (*stopNow)()) {
   if (build_) {
     LOG_ERR("SCT", "startBuild called while a build is already active");
     return false;
@@ -350,55 +351,17 @@ bool Section::startBuild(const ReaderRenderSpec& spec, const std::function<void(
     LOG_DBG("SCT", "Reusing cached HTML %s", htmlPath.c_str());
   } else {
     Storage.mkdir(htmlDir.c_str());
-
-    // Retry logic for SD card timing issues
-    bool streamed = false;
-    uint32_t fileSize = 0;
-    for (int attempt = 0; attempt < 3 && !streamed; attempt++) {
-      if (attempt > 0) {
-        LOG_DBG("SCT", "Retrying stream (attempt %d)...", attempt + 1);
-        delay(50);  // Brief delay before retry
-      }
-
-      // Remove any incomplete file from previous attempt before retrying
-      if (Storage.exists(tmpHtmlPath.c_str())) {
-        Storage.remove(tmpHtmlPath.c_str());
-      }
-
-      HalFile tmpHtml;
-      if (!Storage.openFileForWrite("SCT", tmpHtmlPath, tmpHtml)) {
-        continue;
-      }
-      // Larger chunks mean far fewer SD writes inflating the HTML; a 1KB chunk turned a 584KB
-      // single-spine novel into ~570 tiny writes (multi-second). 8KB keeps the transient buffers
-      // small while cutting the write count 8x.
-      streamed = epub->readItemContentsToStream(localPath, tmpHtml, 8192);
-      fileSize = tmpHtml.size();
-      // Explicitly close() file before calling Storage.remove()
-      tmpHtml.close();
-
-      // If streaming failed, remove the incomplete file immediately
-      if (!streamed && Storage.exists(tmpHtmlPath.c_str())) {
-        Storage.remove(tmpHtmlPath.c_str());
-        LOG_DBG("SCT", "Removed incomplete temp file after failed attempt");
-      }
-    }
-
-    if (!streamed) {
-      LOG_ERR("SCT", "Failed to stream item contents to temp file after retries");
-      return false;
-    }
-
-    LOG_DBG("SCT", "Streamed temp HTML to %s (%d bytes)", tmpHtmlPath.c_str(), fileSize);
-
-    // Promote to the persistent HTML cache immediately -- the inflate is complete and the bytes are
-    // valid regardless of whether the layout build finishes, so reopening (even a window-only spine
-    // that never finalizes its .bin) skips re-inflation. If the rename fails we just parse the temp.
-    if (Storage.rename(tmpHtmlPath.c_str(), htmlPath.c_str())) {
-      htmlCached = true;
-    } else {
-      LOG_DBG("SCT", "Failed to promote HTML cache; parsing from temp");
-    }
+    const HtmlFill fill = fillHtmlCache<HalFile>(
+        Storage, tmpHtmlPath, htmlPath,
+        [&](Print& out) {
+          // Larger chunks mean far fewer SD writes inflating the HTML; a 1KB chunk turned a 584KB
+          // single-spine novel into ~570 tiny writes (multi-second). 8KB keeps the transient buffers
+          // small while cutting the write count 8x.
+          return epub->readItemContentsToStream(localPath, out, 8192, stopNow != nullptr);
+        },
+        stopNow, [](const uint32_t ms) { delay(ms); });
+    if (fill == HtmlFill::Stopped || fill == HtmlFill::Failed) return false;
+    htmlCached = fill == HtmlFill::Cached;
   }
 
   if (!Storage.openFileForWrite("SCT", binTmpPath(), file)) {

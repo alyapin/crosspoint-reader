@@ -104,8 +104,10 @@ class Section {
   //   if (!startBuild(...)) fail;
   //   each tick: buildSomeMore(N); render up to pageCount; when isBuildComplete() stop.
   // releaseFontCaches false keeps the rebuildable font caches through the build (off-screen builds with RAM to spare).
+  // stopNow, when given, is asked between chunks of the chapter's HTML extraction; true drops what was extracted
+  // and the call returns false.
   bool startBuild(const ReaderRenderSpec& spec, const std::function<void()>& popupFn = nullptr,
-                  bool releaseFontCaches = true);
+                  bool releaseFontCaches = true, bool (*stopNow)() = nullptr);
   // Lay out up to maxPages more pages (maxPages <= 0 = build to completion). Returns
   // false on error (the build is abandoned). Sets isBuildComplete() when finished.
   // yieldNow, when given, is asked after every parse step (1 KB of HTML, whose callbacks may

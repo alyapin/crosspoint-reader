@@ -187,6 +187,18 @@ bool HalGPIO::latchRawInput() {
   return true;
 }
 
+void HalGPIO::armInputWatch() {
+  const auto& touch = BoardConfig::ACTIVE.touch;
+  watchedTouchIrq = hasTouch() && touch.controller == BoardConfig::TouchController::Gt911 ? touch.irq : -1;
+  inputWatch.arm(watchedTouchIrq >= 0, watchedTouchIrq >= 0 ? digitalRead(watchedTouchIrq) : 0);
+}
+
+bool HalGPIO::inputSinceArmed() {
+  if (inputWatch.seen()) return true;
+  const bool contact = latchRawInput();
+  return inputWatch.poll(contact, watchedTouchIrq >= 0 ? digitalRead(watchedTouchIrq) : 0);
+}
+
 uint8_t HalGPIO::committedButtons() const {
   uint8_t pressed = 0;
   for (uint8_t button = 0; button <= BTN_POWER; button++) {

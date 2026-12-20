@@ -11,6 +11,8 @@
 #include <string>
 #include <vector>
 
+#include "Epub/Epub/HtmlCacheFill.h"
+
 namespace {
 
 constexpr uint16_t METHOD_STORED = 0;
@@ -254,6 +256,37 @@ TEST_F(ZipFileTest, StreamsEntriesInChunks) {
   VectorSink stored;
   ASSERT_TRUE(zip.readFileToStream("mimetype", stored, 7));
   EXPECT_EQ(stored.text(), "application/epub+zip");
+}
+
+int stopAfterWrites = 0;
+int writesAsked = 0;
+bool stopAfterFirstWrite() { return writesAsked++ >= stopAfterWrites; }
+
+TEST_F(ZipFileTest, StoppableSinkEndsTheStreamEarly) {
+  ZipBuilder builder;
+  builder.addStored("mimetype", "application/epub+zip")
+      .addDeflated("OEBPS/chapter.xhtml", DEFLATED_BYTES, static_cast<uint32_t>(DEFLATED_TEXT.size()));
+  install(builder);
+  stopAfterWrites = 1;
+
+  for (const char* name : {"mimetype", "OEBPS/chapter.xhtml"}) {
+    SCOPED_TRACE(name);
+    writesAsked = 0;
+    VectorSink out;
+    StoppableSink sink(out, &stopAfterFirstWrite);
+    EXPECT_TRUE(ZipFile(path).readFileToStream(name, sink, 7, true));
+    EXPECT_TRUE(sink.stopped);
+    EXPECT_FALSE(sink.failed);
+    EXPECT_EQ(writesAsked, 2);
+    EXPECT_GT(out.text().size(), 0u);
+    EXPECT_LE(out.text().size(), 7u);
+  }
+
+  VectorSink whole;
+  StoppableSink pass(whole, nullptr);
+  EXPECT_TRUE(ZipFile(path).readFileToStream("OEBPS/chapter.xhtml", pass, 7, true));
+  EXPECT_FALSE(pass.stopped);
+  EXPECT_EQ(whole.text(), DEFLATED_TEXT);
 }
 
 TEST_F(ZipFileTest, LookupCacheDoesNotOutliveTheOpenArchive) {

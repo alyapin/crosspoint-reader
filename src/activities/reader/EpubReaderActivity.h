@@ -172,11 +172,16 @@ class EpubReaderActivity final : public ReaderActivity {
   uint32_t sectionLayoutKey = 0;
 #if BOARD_HAS_PSRAM
   static constexpr unsigned long PAGER_IDLE_MS = 3000;
+  static constexpr unsigned long CHAPTER_END_IDLE_MS = 500;
 #else
   // On the C3 (no PSRAM) a pager chapter start or end can outlast a click and does not stop for a
   // press: quick paging never meets one.
   static constexpr unsigned long PAGER_IDLE_MS = 10000;
+  static constexpr unsigned long CHAPTER_END_IDLE_MS = 2000;
 #endif
+  // The idle the pager waited for at its last tick: CHAPTER_END_IDLE_MS while it lays out the chapter after
+  // one the reader is near the end of (ChapterPrebuild.h), PAGER_IDLE_MS otherwise.
+  unsigned long pagerIdleMs = PAGER_IDLE_MS;
   // At the last pager tick some chapter was still uncounted for this layout.
   bool pagerHasWork = true;
   // A spine item laid out off screen (or failed) for laidOutAheadKey, so the pager does not reopen it.
