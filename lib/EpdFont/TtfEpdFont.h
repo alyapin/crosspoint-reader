@@ -62,6 +62,11 @@ class TtfEpdFont {
   // Resident: bytes borrowed. Streamed: read source borrowed.
   void addResidentSource(uint8_t style, const uint8_t* data, uint32_t len);
   void addStreamSource(uint8_t style, freeink::font::FtFont::ReadFn read, void* ctx, unsigned long fileSize);
+  // Deferred: `load` runs when a face first needs this style and configures it through
+  // addResidentSource/addStreamSource. On false the style counts as absent, so its faces derive
+  // from the remaining sources as if the file had never been supplied.
+  using SourceLoader = bool (*)(void* ctx, TtfEpdFont& font, uint8_t style);
+  void addDeferredSource(uint8_t style, SourceLoader load, void* ctx);
 
   // Build the family at the given reader point size from the configured sources.
   // Returns false if the regular source is missing or unparseable.
@@ -103,6 +108,8 @@ class TtfEpdFont {
     freeink::font::FtFont::ReadFn read = nullptr;  // streamed form
     void* ctx = nullptr;
     unsigned long fileSize = 0;
+    SourceLoader load = nullptr;  // deferred form
+    void* loadCtx = nullptr;
   };
 
   struct Face {

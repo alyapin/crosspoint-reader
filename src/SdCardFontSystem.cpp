@@ -396,6 +396,7 @@ void SdCardFontSystem::freeTtfSources() {
     s.bytes.clear();
     freeink::font::PsramVector<uint8_t>().swap(s.bytes);  // actually release
     if (s.file) s.file.close();
+    std::string().swap(s.deferredPath);
     s.streamed = false;
     s.size = 0;
     s.present = false;
@@ -555,14 +556,35 @@ unsigned long SdCardFontSystem::prefixRead(void* ctx, const unsigned long offset
 
 void SdCardFontSystem::addTtfSources(TtfEpdFont& font) {
   for (uint8_t st = 0; st < 4; ++st) {
-    TtfSource& s = ttfSources_[st];
-    if (!s.present) continue;
-    if (s.streamed) {
-      font.addStreamSource(st, &SdCardFontSystem::prefixRead, &s, s.size);
-    } else {
-      font.addResidentSource(st, s.bytes.data(), static_cast<uint32_t>(s.bytes.size()));
+    if (ttfSources_[st].present) addTtfSource(font, st);
+  }
+}
+
+void SdCardFontSystem::addTtfSource(TtfEpdFont& font, const uint8_t style) {
+  TtfSource& s = ttfSources_[style];
+  if (!s.deferredPath.empty()) {
+    font.addDeferredSource(style, &SdCardFontSystem::loadDeferredSource, this);
+  } else if (s.streamed) {
+    font.addStreamSource(style, &SdCardFontSystem::prefixRead, &s, s.size);
+  } else {
+    font.addResidentSource(style, s.bytes.data(), static_cast<uint32_t>(s.bytes.size()));
+  }
+}
+
+bool SdCardFontSystem::loadDeferredSource(void* ctx, TtfEpdFont& font, const uint8_t style) {
+  auto* self = static_cast<SdCardFontSystem*>(ctx);
+  TtfSource& s = self->ttfSources_[style];
+  if (!s.deferredPath.empty()) {
+    std::string path;
+    path.swap(s.deferredPath);
+    s.present = false;
+    if (!self->openTtfSource(style, path)) {
+      LOG_ERR("SDFS", "Style %u of %s unavailable, deriving it", style, self->ttfFamily_.c_str());
     }
   }
+  if (!s.present) return false;
+  self->addTtfSource(font, style);
+  return true;
 }
 
 void SdCardFontSystem::setupTtfUiFallbacks(GfxRenderer& renderer) {
@@ -667,7 +689,14 @@ void SdCardFontSystem::loadTtfFamily(const SdCardFontFamilyInfo& family, GfxRend
       LOG_ERR("SDFS", "Vector font path too long in family %s", family.name.c_str());
       continue;
     }
-    openTtfSource(role, path);
+    if (role == 0) {
+      openTtfSource(role, path);
+    } else {
+      // Bold and italic are read on the first glyph that needs them (loadDeferredSource),
+      // so a boot into plain text reads one file instead of four.
+      ttfSources_[role].deferredPath = path;
+      ttfSources_[role].present = true;
+    }
   }
   if (!ttfSources_[0].present) {
     // Possibly a transient SD read failure: keep the user's selection so the

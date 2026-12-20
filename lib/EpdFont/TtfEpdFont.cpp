@@ -57,6 +57,15 @@ void TtfEpdFont::addStreamSource(const uint8_t style, const freeink::font::FtFon
   s.fileSize = fileSize;
 }
 
+void TtfEpdFont::addDeferredSource(const uint8_t style, const SourceLoader load, void* ctx) {
+  if (style >= 4 || load == nullptr) return;
+  Source& s = sources_[style];
+  s = Source{};
+  s.present = true;
+  s.load = load;
+  s.loadCtx = ctx;
+}
+
 void TtfEpdFont::resolveFaces() {
   // Map each style face onto the best available source. Regular (0) anchors the
   // family; the others prefer an explicit file, then fall back to synthesizing
@@ -143,6 +152,14 @@ bool TtfEpdFont::load(const uint16_t pointSize, const bool twoBit, const size_t 
 void TtfEpdFont::initFace(Face& f) {
   if (f.inited) return;
   f.inited = true;
+  // Each pass settles one deferred source: loaded, or dropped and the faces re-resolved.
+  while (sources_[f.srcIndex].load) {
+    Source& pending = sources_[f.srcIndex];
+    const SourceLoader load = pending.load;
+    void* const ctx = pending.loadCtx;
+    pending = Source{};
+    if (!load(ctx, *this, f.srcIndex)) resolveFaces();
+  }
   const Source& s = sources_[f.srcIndex];
   if (!s.present) {
     f.ready = false;
