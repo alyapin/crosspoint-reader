@@ -53,6 +53,8 @@ class GfxRenderer {
   bool ditherImagesInBw = false;
   Orientation orientation;
   bool fadingFix;
+  bool deferRefresh = false;
+  mutable bool refreshDeferred_ = false;
   uint8_t* frameBuffer = nullptr;
   uint32_t frameBufferLoans = 0;
   uint16_t panelWidth = HalDisplay::DISPLAY_WIDTH;
@@ -239,6 +241,14 @@ class GfxRenderer {
 
   // Fading fix control
   void setFadingFix(const bool enabled) { fadingFix = enabled; }
+  // OS screens: while enabled, displayBuffer() may return while the panel
+  // refreshes (HalDisplay::displayBufferDeferred); the next display call waits.
+  void setDeferRefresh(const bool enabled) {
+    deferRefresh = enabled;
+    refreshDeferred_ = false;
+  }
+  // displayBuffer() has deferred a refresh since setDeferRefresh().
+  bool refreshDeferred() const { return refreshDeferred_; }
 
   // Screen ops
   int getScreenWidth() const;
@@ -262,6 +272,8 @@ class GfxRenderer {
   // support. See HalDisplay::displayBufferAsync for the baseline contract.
   void displayBufferAsync(HalDisplay::RefreshMode refreshMode = HalDisplay::FAST_REFRESH) const;
   void waitRefreshComplete() const;
+  // True while a deferred refresh is still running on the panel.
+  bool refreshBusy() const;
   // True when displayBufferAsync() genuinely overlaps: panel defers and
   // fadingFix isn't forcing the blocking path. Callers can skip overlap
   // scaffolding (e.g. whole-plane grayscale buffers) when false.

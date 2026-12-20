@@ -1821,6 +1821,12 @@ void GfxRenderer::displayBuffer(HalDisplay::RefreshMode refreshMode) const {
   auto elapsed = millis() - start_ms;
   LOG_DBG("GFX", "Time = %lu ms from clearScreen to displayBuffer", elapsed);
   refreshMode = applyPromotedRefresh(refreshMode);
+#ifndef SIMULATOR
+  if (deferRefresh && !fadingFix && display.displayBufferDeferred(refreshMode)) {
+    refreshDeferred_ = true;
+    return;
+  }
+#endif
   display.displayBuffer(refreshMode, fadingFix);
 }
 
@@ -1836,6 +1842,14 @@ void GfxRenderer::displayBufferAsync(HalDisplay::RefreshMode refreshMode) const 
 }
 
 void GfxRenderer::waitRefreshComplete() const { display.waitRefreshComplete(); }
+
+bool GfxRenderer::refreshBusy() const {
+#ifdef SIMULATOR
+  return false;
+#else
+  return display.refreshBusy();
+#endif
+}
 
 bool GfxRenderer::supportsAsyncRefresh() const { return !fadingFix && display.supportsAsyncRefresh(); }
 

@@ -84,6 +84,18 @@ void HalDisplay::displayBufferAsync(HalDisplay::RefreshMode mode) {
   einkDisplay.displayBufferAsyncNoShadow(convertRefreshMode(mode));
 }
 
+bool HalDisplay::displayBufferDeferred(const HalDisplay::RefreshMode mode) {
+#ifdef BOARD_HAS_PSRAM
+  // The shadow is a 48 KB framebuffer copy.
+  if (getController() == Controller::UC8179) {
+    einkDisplay.displayBufferAsync(convertRefreshMode(mode));
+    return true;
+  }
+#endif
+  (void)mode;
+  return false;
+}
+
 void HalDisplay::waitRefreshComplete() { einkDisplay.waitRefreshComplete(); }
 
 bool HalDisplay::refreshBusy() { return einkDisplay.refreshBusy(); }
