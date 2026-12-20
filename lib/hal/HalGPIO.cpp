@@ -194,14 +194,16 @@ bool HalGPIO::latchRawInput() {
 
 void HalGPIO::armInputWatch() {
   const auto& touch = BoardConfig::ACTIVE.touch;
-  watchedTouchIrq = hasTouch() && touch.controller == BoardConfig::TouchController::Gt911 ? touch.irq : -1;
-  inputWatch.arm(watchedTouchIrq >= 0, watchedTouchIrq >= 0 ? digitalRead(watchedTouchIrq) : 0);
+  const bool gt911 = hasTouch() && touch.controller == BoardConfig::TouchController::Gt911;
+  watchedTouchIrq = gt911 ? touch.irq : -1;
+  inputWatch.arm(watchedTouchIrq >= 0, watchedTouchIrq >= 0 ? digitalRead(watchedTouchIrq) : 0, gt911);
 }
 
 bool HalGPIO::inputSinceArmed() {
   if (inputWatch.seen()) return true;
   const bool contact = latchRawInput();
-  return inputWatch.poll(contact, watchedTouchIrq >= 0 ? digitalRead(watchedTouchIrq) : 0);
+  return inputWatch.poll(contact, watchedTouchIrq >= 0 ? digitalRead(watchedTouchIrq) : 0, millis(),
+                         [this] { return inputMgr.touchReportPending(); });
 }
 
 uint8_t HalGPIO::committedButtons() const {

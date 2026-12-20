@@ -69,6 +69,75 @@ TEST(InputWatch, PressStaysSeenUntilArmedAgain) {
   EXPECT_FALSE(watch.poll(false, 1));
 }
 
+TEST(InputWatch, UnreadReportStopsWhenTheLineIsBetweenPulses) {
+  InputWatch watch;
+  watch.arm(true, 1, true);
+  bool pending = false;
+  int asks = 0;
+  const auto ask = [&] {
+    asks++;
+    return pending;
+  };
+  EXPECT_FALSE(watch.poll(false, 1, 100, ask));
+  pending = true;
+  EXPECT_TRUE(watch.poll(false, 1, 100 + InputWatch::REPORT_POLL_MS, ask));
+  EXPECT_EQ(asks, 2);
+  // Read by update() later, the report no longer shows, but the press stays seen.
+  pending = false;
+  EXPECT_TRUE(watch.poll(false, 1, 200, ask));
+  EXPECT_EQ(asks, 2);
+}
+
+TEST(InputWatch, ControllerIsAskedAtMostEveryReportPoll) {
+  InputWatch watch;
+  watch.arm(true, 1, true);
+  int asks = 0;
+  const auto ask = [&] {
+    asks++;
+    return false;
+  };
+  EXPECT_FALSE(watch.poll(false, 1, 1000, ask));
+  EXPECT_FALSE(watch.poll(false, 1, 1000 + InputWatch::REPORT_POLL_MS - 1, ask));
+  EXPECT_EQ(asks, 1);
+  EXPECT_FALSE(watch.poll(false, 1, 1000 + InputWatch::REPORT_POLL_MS, ask));
+  EXPECT_EQ(asks, 2);
+  // The first poll after arming asks again, whenever the last ask was.
+  watch.arm(true, 1, true);
+  EXPECT_FALSE(watch.poll(false, 1, 1000 + InputWatch::REPORT_POLL_MS, ask));
+  EXPECT_EQ(asks, 3);
+}
+
+TEST(InputWatch, ControllerIsNotAskedWhenAnotherSignalStopsOrWithoutReports) {
+  int asks = 0;
+  const auto ask = [&] {
+    asks++;
+    return true;
+  };
+  InputWatch watch;
+  watch.arm(true, 1, true);
+  EXPECT_TRUE(watch.poll(true, 1, 0, ask));
+  watch.arm(true, 1, true);
+  EXPECT_TRUE(watch.poll(false, 0, 0, ask));
+  EXPECT_EQ(asks, 0);
+  InputWatch noReports;
+  noReports.arm(false, 0);
+  EXPECT_FALSE(noReports.poll(false, 0, 0, ask));
+  EXPECT_EQ(asks, 0);
+}
+
+TEST(InputWatch, MillisWrapStillAsks) {
+  InputWatch watch;
+  watch.arm(true, 1, true);
+  int asks = 0;
+  const auto ask = [&] {
+    asks++;
+    return false;
+  };
+  watch.poll(false, 1, UINT32_MAX - 1, ask);
+  watch.poll(false, 1, InputWatch::REPORT_POLL_MS, ask);
+  EXPECT_EQ(asks, 2);
+}
+
 namespace {
 
 class FakeFs;

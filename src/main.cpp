@@ -353,12 +353,15 @@ static IdleIndexBuild::Outcome rebuildStaleLibraryIndex() {
   // At the C3's 10 MHz idle clock one build step outlasts a click.
   HalPowerManager::Lock fullSpeed;
   library::BuildStats stats;
+#ifndef SIMULATOR
+  gpio.armInputWatch();
+#endif
   const bool built = library::buildLibraryIndex("/", stats, SETTINGS.libraryUseMetadata != 0, [] {
 #ifdef SIMULATOR
     // The simulator's HAL stands in for lib/hal and has no latch.
     return gpio.rawInputActive();
 #else
-    return gpio.latchRawInput();
+    return gpio.inputSinceArmed();
 #endif
   });
   Storage.remove(IDLE_BUILD_MARK);
@@ -1272,15 +1275,20 @@ void loop() {
 
   // A stale library index is rebuilt while Home sits idle, so the next Library
   // entry skips its blocking rebuild. The build stops when a button contact
-  // closes. Only on the X3/X4: rawInputActive() sees every button of their ADC
-  // ladder, while elsewhere a press or a tap during the build would be lost.
+  // closes or the screen is touched. Only where that check sees every key and
+  // touch, the X3/X4 and the X4 Pro; elsewhere a press or a tap during the
+  // build would be lost.
   static IdleIndexBuild idleIndexBuild;
+  const bool idleBuildWatched = gpio.isXteinkDevice() || BoardConfig::isX4Pro();
   if (idleIndexBuild.due(
           millis(), lastActivityTime,
-          gpio.isXteinkDevice() && WiFi.getMode() == WIFI_MODE_NULL && activityManager.isForegroundHomeShown())) {
+          idleBuildWatched && WiFi.getMode() == WIFI_MODE_NULL && activityManager.isForegroundHomeShown())) {
     RenderLock lock(RenderLock::Mode::Try);
     if (lock.ownsLock() && !activityManager.isRenderQueued()) {
-      idleIndexBuild.record(lastActivityTime, rebuildStaleLibraryIndex());
+      const auto outcome = rebuildStaleLibraryIndex();
+      idleIndexBuild.record(lastActivityTime, outcome);
+      // The next pass reads the input that stopped the build, before any idle wait.
+      if (outcome == IdleIndexBuild::Outcome::Interrupted) return;
     }
   }
 
