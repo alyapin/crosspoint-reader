@@ -31,7 +31,8 @@ class SdCardFontSystem {
   SdCardFontSystem(const SdCardFontSystem&) = delete;
   SdCardFontSystem& operator=(const SdCardFontSystem&) = delete;
   /// Discover SD card fonts and load user's saved selection. Call once during setup.
-  void begin(GfxRenderer& renderer);
+  /// `scannedAtMs`, when given, receives millis() at the end of discovery (boot trace).
+  void begin(GfxRenderer& renderer, uint32_t* scannedAtMs = nullptr);
 
   /// Ensure the correct SD font family is loaded for the current settings.
   /// Call before entering the reader or after settings change.
@@ -87,6 +88,9 @@ class SdCardFontSystem {
   bool openTtfSource(uint8_t style, const std::string& path);
   // Register every present source with `font` (shared bytes / file handles).
   void addTtfSources(TtfEpdFont& font);
+  void addTtfSource(TtfEpdFont& font, uint8_t style);
+  // TtfEpdFont::SourceLoader for the styles loadTtfFamily defers: opens the file now.
+  static bool loadDeferredSource(void* ctx, TtfEpdFont& font, uint8_t style);
   // Close/free all style sources.
   void freeTtfSources();
   // ReadFn for streamed sources: serves the PSRAM prefix cache first, SD after.
@@ -125,6 +129,7 @@ class SdCardFontSystem {
     // file head (cmap/loca/hmtx) — empty when PSRAM couldn't fund it.
     freeink::font::PsramVector<uint8_t> bytes;
     HalFile file;  // open handle (streamed form)
+    std::string deferredPath;  // not opened yet (deferred form)
     bool streamed = false;
     unsigned long size = 0;
     bool present = false;

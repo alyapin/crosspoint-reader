@@ -159,8 +159,8 @@ TEST(PerfTraceCsv, ScreenRow) {
   EXPECT_EQ(format(perftrace::screenRow(f, d, 1920)), "screen,1000,1100,0,0,50,760,0,0,0,0,0,920,fast,0,0,,Home\n");
 }
 
-// Boot stages telescope from the storage mount start to the end of setup; display, glass and mode
-// come from the first frame.
+// Boot stages telescope from the storage mount start to the end of setup, the display and fonts stage
+// split into its parts; display, glass and mode come from the first frame.
 TEST(PerfTraceCsv, BootRow) {
   perftrace::Frame f;
   std::strcpy(f.name, "Reader");
@@ -169,9 +169,9 @@ TEST(PerfTraceCsv, BootRow) {
   frame.mhz = 240;
   frame.spiMhz = 16;
   frame.panel = "UC8179";
-  const perftrace::Boot boot{"power", 120, 85, 300, 210, 190};
+  const perftrace::Boot boot{"power", 120, 85, 300, 210, 190, 60, 20, 30, 100};
   EXPECT_EQ(format(perftrace::bootRow(boot, frame)),
-            "boot,0,120,85,300,210,1930,190,0,0,0,0,2900,half,240,16,UC8179,power\n");
+            "boot,0,120,85,300,210,1930,190,60,20,30,100,2900,half,240,16,UC8179,power\n");
 }
 
 TEST(PerfTraceCsv, LongNameIsCut) {

@@ -33,7 +33,8 @@ struct Row {
   // screen: bw is the drawing before the first display call, display the time in display calls.
   // boot: load is the storage mount, prewarm settings and stores, bw display and fonts setup, wait the
   // routing to the first screen (a splash painted there included); start_ms plus these is the end of setup.
-  // display and glass come from the first frame painted after boot.
+  // bw splits into gray (display begin), gray_show (built-in fonts), cleanup (SD font scan) and save
+  // (loading the chosen SD font). display and glass come from the first frame painted after boot.
   uint32_t load = 0, prewarm = 0, bw = 0, display = 0, wait = 0, gray = 0, grayShow = 0, cleanup = 0, save = 0;
 };
 
@@ -111,6 +112,7 @@ class Frames {
 struct Boot {
   const char* cause = "";
   uint32_t sdStartMs = 0, sdMs = 0, storesMs = 0, fontsMs = 0, routeMs = 0;
+  uint32_t displayMs = 0, builtinFontsMs = 0, sdFontScanMs = 0, sdFontLoadMs = 0;  // parts of fontsMs
 };
 
 inline Row bootRow(const Boot& b, const Row& firstFrame) {
@@ -125,6 +127,10 @@ inline Row bootRow(const Boot& b, const Row& firstFrame) {
   r.load = b.sdMs;
   r.prewarm = b.storesMs;
   r.bw = b.fontsMs;
+  r.gray = b.displayMs;
+  r.grayShow = b.builtinFontsMs;
+  r.cleanup = b.sdFontScanMs;
+  r.save = b.sdFontLoadMs;
   r.wait = b.routeMs;
   r.display = firstFrame.display;
   r.glassMs = firstFrame.glassMs;
