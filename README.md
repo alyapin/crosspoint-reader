@@ -137,8 +137,8 @@ Under More → Games, with touch on the X4 Pro and buttons on the X4, saved to t
 
 ### Speed
 
-- Sova screens (Home, its Library tabs and shelves, Statistics, More and the game lists) change with a fast refresh. A full clean refresh comes every sixth screen change (every 12th on the X4 Pro), after 20 updates on one screen, and after a book page, picture, game or sleep screen. On the X4 Pro, leaving a book to Home is a fast refresh too.
-- Menu screens take taps and draw the next screen without waiting for the previous refresh to finish.
+- Sova screens (Home, its Library tabs and shelves, Statistics, More and the game lists) change with a fast refresh. A full clean refresh comes every sixth screen change, after 20 updates on one screen, and after a book page, picture, game or sleep screen. On X4 Pro panels with the UC8179 controller it comes every 12th screen change and after 40 updates, and leaving a book to Home is a fast refresh too (the `panel` column of `perf.csv` names yours).
+- On X4 Pro panels with the UC8179 controller, menu screens draw without waiting for the previous refresh to finish; a tap during a refresh is drawn as soon as the panel is free.
 - Going back to Home from a book reads the SD card a few times instead of dozens: the books, their progress and the drawn covers stay in memory.
 - A new chapter shows its first page after 2 pages are laid out instead of 9 (book footer on); the rest is laid out in the background.
 - On the last 3 pages of a chapter the next one is laid out in the background after a short pause (half a second on the X4 Pro, 2 seconds on the X4 and X3), so the turn into it does not wait behind the Indexing popup. A key press or touch stops it.
@@ -148,8 +148,8 @@ Under More → Games, with touch on the X4 Pro and buttons on the X4, saved to t
 - The display SPI bus runs at 16 MHz instead of 10 MHz, as in upstream FreeInk.
 - The reader keeps an index of the book's archive (up to 512 files) while the book is open, so chapters and pictures are found without scanning the archive directory.
 - The reading position is saved after the page is on screen, not before it.
-- On the X4 Pro, reopening a book shows its first page with a fast refresh.
-- Waking from sleep reuses the display panel detected before sleep, and the SD card mounts faster after deep sleep.
+- On X4 Pro panels with the UC8179 controller, reopening a book shows its first page with a fast refresh.
+- Waking from sleep reuses the display panel detected before sleep, and on the X4 Pro the SD card mounts faster after deep sleep.
 - The Library reads each row once, opening a book reads its chapter list in blocks, and an out-of-date Library index is rebuilt while Home sits idle.
 - Page-turn timings can be logged to the SD card (user guide, Troubleshooting).
 
