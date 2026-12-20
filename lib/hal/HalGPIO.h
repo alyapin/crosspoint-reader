@@ -102,7 +102,7 @@ class HalGPIO {
   // the next update() reports it even if it opened before the loop resumed.
   bool latchRawInput();
   // latchRawInput() that also sees a touch: on a GT911 board, its INT line off the level it rested at when
-  // armInputWatch() ran. Stays true until armed again.
+  // armInputWatch() ran, or a report the controller holds unread. Stays true until armed again.
   void armInputWatch();
   bool inputSinceArmed();
   // True while a button or the screen is down, or a button change still waits
