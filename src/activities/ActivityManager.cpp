@@ -81,6 +81,14 @@ void ActivityManager::renderTaskTrampoline(void* param) {
 
 void ActivityManager::renderTaskLoop() {
   bool deferredRefresh = false;  // the last render left its refresh running on the panel
+  // The task blocked in requestUpdateAndWait(), if any: the frame that takes it releases it.
+  const auto takeWaiter = [this] {
+    taskENTER_CRITICAL(&activityManagerSpinlock);
+    TaskHandle_t waiter = waitingTaskHandle;
+    waitingTaskHandle = nullptr;
+    taskEXIT_CRITICAL(&activityManagerSpinlock);
+    return waiter;
+  };
   while (true) {
     ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
     if (deferredRefresh) awaitDeferredRefresh();
@@ -89,6 +97,8 @@ void ActivityManager::renderTaskLoop() {
     RenderLock lock;
     renderNotified.store(false);
     deferredRefresh = false;
+    TaskHandle_t waiter = nullptr;
+    bool waiterTaken = false;
     if (currentActivity) {
       HalPowerManager::Lock powerLock;  // Ensure we don't go into low-power mode while rendering
       // Night mode is a global output polarity applied to every activity.
@@ -117,14 +127,21 @@ void ActivityManager::renderTaskLoop() {
         uint32_t deferredMs = 0;
         // A deferred refresh is on the glass when the panel finishes it. Wait for that with the lock free,
         // as the next update would; a screen change first leaves the rest to its own display calls.
+        // A waiter registering meanwhile gets the next frame, display calls meanwhile are not this frame's,
+        // and the panel time ends at the last poll that saw it busy.
         if (deferredRefresh) {
+          waiter = takeWaiter();
+          waiterTaken = true;
+          renderer.setDisplayLogging(false);
           lock.unlock();
-          waitOutDeferredRefresh();
-          deferredMs = millis() - endMs;
-          endMs += deferredMs;
+          uint32_t busyUntilMs = endMs;
+          waitOutDeferredRefresh(&busyUntilMs);
+          deferredMs = busyUntilMs - endMs;
+          endMs = busyUntilMs;
         }
         std::optional<RenderLock> relock;
         if (!lock.ownsLock()) relock.emplace();
+        renderer.setDisplayLogging(true);
         auto log = renderer.takeDisplayLog();
         log.totalMs += deferredMs;
         const perftrace::Mode mode = log.mode == HalDisplay::FULL_REFRESH   ? perftrace::Mode::Full
@@ -134,11 +151,7 @@ void ActivityManager::renderTaskLoop() {
       }
     }
     // Notify any task blocked in requestUpdateAndWait() that the render is done.
-    TaskHandle_t waiter = nullptr;
-    taskENTER_CRITICAL(&activityManagerSpinlock);
-    waiter = waitingTaskHandle;
-    waitingTaskHandle = nullptr;
-    taskEXIT_CRITICAL(&activityManagerSpinlock);
+    if (!waiterTaken) waiter = takeWaiter();
     if (waiter) {
       // Its callers count on the frame being on the panel (restarts, USB handoff).
       if (deferredRefresh) {
@@ -159,12 +172,14 @@ void ActivityManager::awaitDeferredRefresh() {
 }
 
 // True when it waited: the painted screen's refresh was still running and no other screen was due.
-bool ActivityManager::waitOutDeferredRefresh() {
+// busyUntilMs, when given, gets the time a poll last saw the panel busy.
+bool ActivityManager::waitOutDeferredRefresh(uint32_t* busyUntilMs) {
   bool waited = false;
   while (true) {
     {
       RenderLock lock;
       if (screenVisit != paintedVisit.load(std::memory_order_acquire) || !renderer.refreshBusy()) break;
+      if (busyUntilMs) *busyUntilMs = millis();
     }
     waited = true;
     vTaskDelay(pdMS_TO_TICKS(5));

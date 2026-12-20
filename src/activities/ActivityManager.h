@@ -56,7 +56,7 @@ class ActivityManager {
   static void renderTaskTrampoline(void* param);
   [[noreturn]] virtual void renderTaskLoop();
   void awaitDeferredRefresh();
-  bool waitOutDeferredRefresh();
+  bool waitOutDeferredRefresh(uint32_t* busyUntilMs = nullptr);
 
   // Set by requestUpdateAndWait(); read and cleared by the render task after render completes.
   // Note: only one waiting task is supported at a time
