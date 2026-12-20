@@ -61,6 +61,8 @@ Welcome to the **CrossPoint** firmware. This guide outlines the hardware control
     - [8.6 Sleep Picture](#86-sleep-picture)
     - [8.7 Battery in the Reader Footer](#87-battery-in-the-reader-footer)
     - [8.8 Online Fonts](#88-online-fonts)
+    - [8.9 Screen Refresh](#89-screen-refresh)
+    - [8.10 Next Chapter in the Background](#810-next-chapter-in-the-background)
 
 ## 1. Hardware Overview
 
@@ -702,7 +704,9 @@ If the device sleeps or you close the book after following a link, the book reop
 
 Words on the current page can be looked up in an offline StarDict dictionary stored on the SD card. Copy a dictionary to the `/dictionaries/` folder, select it in **Settings → Reader → Dictionary**, then start a lookup by choosing **Look Up** in the **[Reader Menu](#5-reader-menu)** (or by holding **Confirm**, if the **Long-press Menu** setting in **[Controls Settings](#363-controls)** is set to "Dictionary"). Use **Left/Right** to highlight a word and press **Confirm** to show its definition.
 
-See [docs/dictionary.md](docs/dictionary.md) for supported formats, setup, and where to find dictionaries.
+With **Auto** selected, each book uses the dictionary whose folder name starts with the book's language code, such as `ru-ozhegov` for a Russian book or `es-wiktionary` for a Spanish one; a book with no matching folder has no lookups. A capitalized Cyrillic word also finds its lowercase headword (`Книга` finds `книга`), and `ё` and `е` match each other (`ёлка` finds `елка` and the reverse).
+
+See [docs/dictionary.md](docs/dictionary.md) for supported formats, setup, the folder naming rule for **Auto**, and where to find dictionaries.
 
 ### System Navigation
 
@@ -797,7 +801,7 @@ If an issue or crash is encountered while using Crosspoint, feel free to raise a
 
 **Crash reports on SD card:** After a crash, CrossPoint automatically saves a crash report to the SD card (no USB connection needed). Check the root of the SD card for a crash log file and include it with any bug report.
 
-**Page-turn timings:** To log how long pages take, create an empty file `perf.on` in the `.crosspoint` folder on the SD card. From the next book you open, each page turn, book opening and wake from sleep adds a line to `.crosspoint/perf.csv`: the time from the button press to the page being on screen, split into stages, plus the refresh mode and CPU speed. Lines are written while the book is idle, when you leave it and before sleep. At 256 KB the file is renamed to `perf.old.csv` and a new one starts. Delete `perf.on` to stop.
+**Page-turn timings:** To log how long pages take, create an empty file `perf.on` in the `.crosspoint` folder on the SD card. From the next book you open, each page turn, book opening and wake from sleep adds a line to `.crosspoint/perf.csv`: the time from the button press to the page being on screen, split into stages, plus the refresh mode, CPU speed, display SPI clock and display controller. Lines are written while the book is idle, when you leave it and before sleep. At 256 KB, or when the file was started with other columns by an earlier version, it is renamed to `perf.old.csv` and a new one starts. Delete `perf.on` to stop.
 
 **Serial monitor logs:** For more detailed debugging, connect the device to a computer and run the custom debugging monitor script (requires Python 3 with `pyserial`, `colorama`, and `matplotlib`; install via `pip3 install pyserial colorama matplotlib`):
 
@@ -940,3 +944,7 @@ Installed families appear in **Settings → Reader → Text Settings → Reader 
 ### 8.9 Screen Refresh
 
 Sova screens (Home, its Library tabs and shelves, Statistics, More and the game lists) change with a fast refresh. To clear ghosting, a full clean refresh comes every sixth screen change, after 20 updates on one screen, and on the first screen after a book page, a picture, a game or the sleep screen.
+
+### 8.10 Next Chapter in the Background
+
+When you stay on one of the last 3 pages of a chapter for a moment (half a second on the X4 Pro, 2 seconds on the X4 and X3), the next chapter is laid out in the background, so turning into it does not wait behind the **Indexing** popup. A key press or touch stops the layout; it carries on at the next pause.
