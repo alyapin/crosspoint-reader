@@ -4,6 +4,7 @@
 #include <InputManager.h>
 
 #include "ButtonLatch.h"
+#include "InputWatch.h"
 
 // Display SPI pins (custom pins for XteinkX4, not hardware SPI defaults)
 #define EPD_SCLK 8   // SPI Clock
@@ -51,6 +52,8 @@ class HalGPIO {
   bool capacitivePagePressed = false;
   ButtonLatch buttonLatch;
   uint8_t latchedClicks = 0;
+  InputWatch inputWatch;
+  int8_t watchedTouchIrq = -1;
 
   uint8_t rawButtons();
   uint8_t committedButtons() const;
@@ -95,9 +98,13 @@ class HalGPIO {
   // Cheap enough to call every few ms.
   bool rawInputActive();
   // rawInputActive() for work that blocks the loop until the first contact. A
-  // ladder or power button found closed is latched (see ButtonLatch), so the
-  // next update() reports it even if it opened before the loop resumed.
+  // ladder, power or plain GPIO key found closed is latched (see ButtonLatch), so
+  // the next update() reports it even if it opened before the loop resumed.
   bool latchRawInput();
+  // latchRawInput() that also sees a touch: on a GT911 board, its INT line off the level it rested at when
+  // armInputWatch() ran. Stays true until armed again.
+  void armInputWatch();
+  bool inputSinceArmed();
   // True while a button or the screen is down, or a button change still waits
   // for its second debounce sample.
   bool isInputHeld();

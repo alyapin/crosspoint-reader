@@ -30,6 +30,7 @@
 #include "../../util/BookmarkFile.h"
 #include "BookmarkEntry.h"
 #include "ChapterBuildGate.h"
+#include "ChapterPrebuild.h"
 #include "ClipSelectionActivity.h"
 #include "ClippingStore.h"
 #include "CrossPointSettings.h"
@@ -222,6 +223,26 @@ void moveFinishedBookToReadFolder(const std::string& srcPath, const std::string&
 // A button contact is closed right now. Reads the Xteink ADC ladder, key and power GPIOs, and the
 // T5S3 expander key; other inputs stop the build once the loop has debounced them.
 bool buttonContactClosed() { return gpio.rawInputActive(); }
+
+// The pager's stop check. On the X4 Pro it also sees a GT911 touch, which buttonContactClosed() misses.
+void watchPagerInput() {
+#ifndef SIMULATOR
+  gpio.armInputWatch();
+#endif
+}
+
+bool pagerInputSeen() {
+#ifdef SIMULATOR
+  return gpio.rawInputActive();
+#else
+  return gpio.inputSinceArmed();
+#endif
+}
+
+bool touchDown() {
+  float nx, ny;
+  return gpio.wasTouchActivity() || gpio.isTouchHeldAt(nx, ny);
+}
 
 }  // namespace
 
@@ -498,23 +519,32 @@ void EpubReaderActivity::bookPagerTick() {
   const int ahead = currentSpineIndex + 1;
   const bool aheadReady =
       ahead >= epub->getSpineItemsCount() || (laidOutAheadSpine == ahead && laidOutAheadKey == layoutKey);
-  const int nextSpine = countPages ? bookFooter.nextSpineToPaginate(currentSpineIndex) : aheadReady ? -1 : ahead;
+  const bool buildNext = chapter_prebuild::buildNextFirst(section->currentPage, section->pageCount, aheadReady);
+  const int nextSpine = buildNext    ? ahead
+                        : countPages ? bookFooter.nextSpineToPaginate(currentSpineIndex)
+                        : aheadReady ? -1
+                                     : ahead;
   pagerHasWork = pagerSection || nextSpine >= 0;
-  if (millis() - lastRenderCompleteMs < PAGER_IDLE_MS) return;
+  pagerIdleMs = buildNext ? CHAPTER_END_IDLE_MS : PAGER_IDLE_MS;
+  if (millis() - lastRenderCompleteMs < pagerIdleMs) return;
 #if !BOARD_HAS_PSRAM
   // The off-screen build needs the heap more than the next turn needs its page kept; freed before the heap gate.
   if (pagerHasWork) section->releaseReadAhead();
 #endif
-  if (buttonContactClosed() || anyButtonPressed() || pendingTurns.pending() || !buildTickHeapGate()) return;
+  watchPagerInput();
+  if (pagerInputSeen() || touchDown() || anyButtonPressed() || pendingTurns.pending() || !buildTickHeapGate()) return;
   if (!pagerHasWork) return;
   // Input is read between parse steps only. At the C3's 10 MHz idle clock one step outlasts a click,
   // which then goes unseen.
   HalPowerManager::Lock fullSpeed;
+  if (pagerSection && buildNext && pagerSpine != ahead) stopBookPager();
 
   // The chapter's layout is on SD: count it for the footer.
   const auto laidOut = [this, countPages, layoutKey](const int spine, const Section& chapter) {
-    laidOutAheadSpine = spine;
-    laidOutAheadKey = layoutKey;
+    if (spine == currentSpineIndex + 1) {
+      laidOutAheadSpine = spine;
+      laidOutAheadKey = layoutKey;
+    }
     if (!countPages) return;
     bookFooter.noteChapter(layoutKey, spine, chapter);
     bookFooter.persist();
@@ -524,8 +554,10 @@ void EpubReaderActivity::bookPagerTick() {
   // A failed build would likely fail again: not retried until the book is reopened.
   const auto skip = [this, layoutKey](const int spine) {
     bookFooter.skipSpine(spine);
-    laidOutAheadSpine = spine;
-    laidOutAheadKey = layoutKey;
+    if (spine == currentSpineIndex + 1) {
+      laidOutAheadSpine = spine;
+      laidOutAheadKey = layoutKey;
+    }
   };
 
   if (!pagerSection) {
@@ -543,7 +575,9 @@ void EpubReaderActivity::bookPagerTick() {
 #else
     const bool releaseFontCaches = true;
 #endif
-    if (!next->startBuild(spec, nullptr, releaseFontCaches)) {
+    if (!next->startBuild(spec, nullptr, releaseFontCaches, &pagerInputSeen)) {
+      // A press stopped the HTML extraction: the next idle starts the chapter again.
+      if (pagerInputSeen()) return;
       LOG_ERR("ERS", "Book pager: failed to start spine %d", spine);
       skip(spine);
       return;
@@ -557,7 +591,7 @@ void EpubReaderActivity::bookPagerTick() {
 
   // Image probes may lend the framebuffer: redraw the page, as backgroundBuildTick() does.
   const uint32_t loansBefore = renderer.frameBufferLoanCount();
-  const bool built = pagerSection->buildSomeMore(BACKGROUND_BUILD_PAGES_PER_TICK, &buttonContactClosed);
+  const bool built = pagerSection->buildSomeMore(BACKGROUND_BUILD_PAGES_PER_TICK, &pagerInputSeen);
   if (renderer.frameBufferLoanCount() != loansBefore) {
     pageBufferStale = true;
     requestUpdate();
@@ -1856,8 +1890,8 @@ uint32_t EpubReaderActivity::idleSleepBudgetMs() const {
   const auto wakeAt = [&budget, now](const bool pending, const unsigned long at) {
     if (pending) budget = std::min(budget, light_sleep::msUntil(static_cast<uint32_t>(at), now));
   };
-  // Past PAGER_IDLE_MS the book pager counts pages on every pass until it is done.
-  wakeAt(pagerHasWork && overlay == Overlay::None && !buildHeapPaused, lastRenderCompleteMs + PAGER_IDLE_MS);
+  // Past its idle the book pager lays out chapters on every pass until it is done.
+  wakeAt(pagerHasWork && overlay == Overlay::None && !buildHeapPaused, lastRenderCompleteMs + pagerIdleMs);
   wakeAt(section && lastRenderCompleteMs != 0 && now - lastRenderCompleteMs <= IDLE_PREWARM_DEBOUNCE_MS &&
              (idlePrewarmSpine != currentSpineIndex || idlePrewarmPage != section->currentPage),
          lastRenderCompleteMs + IDLE_PREWARM_DEBOUNCE_MS + 1);

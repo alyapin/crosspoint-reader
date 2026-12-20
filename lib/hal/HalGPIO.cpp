@@ -176,6 +176,11 @@ uint8_t HalGPIO::rawButtons() {
   uint8_t buttons = inputMgr.isPowerButtonPhysicallyPressed() ? 1u << BTN_POWER : 0;
   if (g1.button >= 0) buttons |= 1u << g1.button;
   if (g2.button >= 0) buttons |= 1u << g2.button;
+  if (BoardConfig::ACTIVE.inputStyle == BoardConfig::InputStyle::DigitalButtons) {
+    const auto& in = BoardConfig::ACTIVE.input;
+    const int8_t pins[] = {in.back, in.confirm, in.left, in.right, in.up, in.down};
+    buttons |= digitalKeyBits(pins, [](const int8_t pin) { return digitalRead(pin) == LOW; });
+  }
   return buttons;
 }
 
@@ -185,6 +190,18 @@ bool HalGPIO::latchRawInput() {
   delay(6);  // past InputManager's 5 ms debounce
   buttonLatch.latch(first, rawButtons(), committedButtons());
   return true;
+}
+
+void HalGPIO::armInputWatch() {
+  const auto& touch = BoardConfig::ACTIVE.touch;
+  watchedTouchIrq = hasTouch() && touch.controller == BoardConfig::TouchController::Gt911 ? touch.irq : -1;
+  inputWatch.arm(watchedTouchIrq >= 0, watchedTouchIrq >= 0 ? digitalRead(watchedTouchIrq) : 0);
+}
+
+bool HalGPIO::inputSinceArmed() {
+  if (inputWatch.seen()) return true;
+  const bool contact = latchRawInput();
+  return inputWatch.poll(contact, watchedTouchIrq >= 0 ? digitalRead(watchedTouchIrq) : 0);
 }
 
 uint8_t HalGPIO::committedButtons() const {

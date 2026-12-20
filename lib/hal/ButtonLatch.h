@@ -6,6 +6,17 @@
 // sample them. A press the debounce then commits takes the usual path; one
 // whose contact opened before it could is reported as a click, so the tap that
 // stopped the work still acts.
+// Plain active-low GPIO keys (InputStyle::DigitalButtons, such as the X4 Pro's page keys) as button bits, in
+// InputManager's order: pins {back, confirm, left, right, up, down} are bits 0..5. isLow(pin) reads one pin.
+template <typename IsLow>
+uint8_t digitalKeyBits(const int8_t (&pins)[6], IsLow&& isLow) {
+  uint8_t bits = 0;
+  for (uint8_t i = 0; i < 6; i++) {
+    if (pins[i] >= 0 && isLow(pins[i])) bits |= 1u << i;
+  }
+  return bits;
+}
+
 class ButtonLatch {
  public:
   // Two samples a debounce interval apart, as the debounce itself requires. A
