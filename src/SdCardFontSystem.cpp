@@ -4,6 +4,7 @@
 #include <HalStorage.h>
 #include <Logging.h>
 #include <Memory.h>
+#include <ChunkedRead.h>
 #include <TtfEpdFont.h>
 #include <esp_heap_caps.h>
 
@@ -32,6 +33,9 @@ int computeTtfFontId(const char* familyName, uint8_t pointSize) {
   const int id = static_cast<int>(hash);
   return id != 0 ? id : 1;
 }
+
+// Largest TTF held in RAM (see openTtfSource); bigger files stream.
+constexpr size_t kTtfResidentMax = 6 * 1024 * 1024;
 #endif  // CROSSPOINT_VECTOR_FONTS
 
 }  // namespace
@@ -397,6 +401,7 @@ void SdCardFontSystem::freeTtfSources() {
     freeink::font::PsramVector<uint8_t>().swap(s.bytes);  // actually release
     if (s.file) s.file.close();
     std::string().swap(s.deferredPath);
+    s.noPreload = false;
     s.streamed = false;
     s.size = 0;
     s.present = false;
@@ -473,7 +478,6 @@ bool SdCardFontSystem::openTtfSource(const uint8_t style, const std::string& pat
   // Merriweather VF lose ALL kerning when streamed) and skips per-glyph SD
   // reads. The heap gate below still falls back to streaming when PSRAM
   // can't fund the buffer.
-  static constexpr size_t kResidentMax = 6 * 1024 * 1024;
   // Working headroom that must remain in internal DRAM after a resident load
   // (FreeType face setup, glyph caches, and the rest of the system).
   static constexpr size_t kInternalHeadroom = 96 * 1024;
@@ -493,7 +497,7 @@ bool SdCardFontSystem::openTtfSource(const uint8_t style, const std::string& pat
   // otherwise it competes with everything else in internal DRAM. PsramAlloc
   // aborts on OOM, so this gate is load-bearing on no-PSRAM boards (X4/C3):
   // fall back to streaming instead of attempting an allocation that can fail.
-  bool resident = len <= kResidentMax;
+  bool resident = len <= kTtfResidentMax;
   if (resident && heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM) < len) {
     const size_t internalFree = heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
     if (internalFree < len + kInternalHeadroom) {
@@ -585,6 +589,46 @@ bool SdCardFontSystem::loadDeferredSource(void* ctx, TtfEpdFont& font, const uin
   if (!s.present) return false;
   self->addTtfSource(font, style);
   return true;
+}
+
+bool SdCardFontSystem::preloadPending() const {
+  for (const auto& s : ttfSources_) {
+    if (s.present && !s.deferredPath.empty() && !s.noPreload) return true;
+  }
+  return false;
+}
+
+void SdCardFontSystem::preloadDeferredStyle(bool (*inputSeen)()) {
+  for (uint8_t style = 1; style < 4; ++style) {
+    TtfSource& s = ttfSources_[style];
+    if (!s.present || s.deferredPath.empty() || s.noPreload) continue;
+    HalFile f = Storage.open(s.deferredPath.c_str());
+    const size_t len = f ? f.size() : 0;
+    // Only what the first glyph would hold in PSRAM; streaming and errors stay with it.
+    static constexpr size_t kPsramHeadroom = 256 * 1024;
+    if (len == 0 || len > kTtfResidentMax ||
+        heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM) < len + kPsramHeadroom) {
+      s.noPreload = true;
+      return;
+    }
+    const uint32_t t0 = millis();
+    switch (readChunked(f, len, 16 * 1024, s.bytes, inputSeen)) {
+      case ChunkedRead::Done:
+        std::string().swap(s.deferredPath);
+        s.streamed = false;
+        s.size = static_cast<unsigned long>(len);
+        LOG_DBG("SDFS", "Preloaded style %u of %s (%u KB) in %lums", style, ttfFamily_.c_str(),
+                static_cast<unsigned>(len / 1024), static_cast<unsigned long>(millis() - t0));
+        break;
+      case ChunkedRead::Stopped:
+        LOG_DBG("SDFS", "Style %u preload stopped by input", style);
+        break;
+      case ChunkedRead::Failed:
+        s.noPreload = true;
+        break;
+    }
+    return;  // one file per pass
+  }
 }
 
 void SdCardFontSystem::setupTtfUiFallbacks(GfxRenderer& renderer) {

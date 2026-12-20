@@ -886,6 +886,21 @@ void EpubReaderActivity::loop() {
     }
   }
 
+  // Once this page's prewarm is done: read the font's bold and italic files before a page needs them.
+  if (sdFontSystem.preloadPending()) {
+    RenderLock lock(RenderLock::Mode::Try);
+    if (lock.ownsLock() && section && !section->isBuilding() && idlePrewarmSpine == currentSpineIndex &&
+        idlePrewarmPage == section->currentPage && millis() - lastRenderCompleteMs > IDLE_PREWARM_DEBOUNCE_MS &&
+        ESP.getFreeHeap() > RENDER_MIN_FREE_HEAP && ESP.getMaxAllocHeap() > BACKGROUND_BUILD_MIN_MAX_ALLOC &&
+        !buttonContactClosed() && !pendingTurns.pending()) {
+      watchPagerInput();
+      if (!pagerInputSeen() && !touchDown() && !anyButtonPressed()) {
+        HalPowerManager::Lock fullSpeed;
+        sdFontSystem.preloadDeferredStyle(&pagerInputSeen);
+      }
+    }
+  }
+
   {
     RenderLock lock(RenderLock::Mode::Try);
     // Never next to the radio: once the reader reaches the watermark, the build starts in

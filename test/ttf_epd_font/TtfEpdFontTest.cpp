@@ -1,9 +1,12 @@
+#include <ChunkedRead.h>
 #include <EpdFont.h>
 #include <EpdFontFamily.h>
 #include <TtfEpdFont.h>
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <cstdint>
+#include <cstring>
 #include <fstream>
 #include <iterator>
 #include <vector>
@@ -32,6 +35,21 @@ struct Loader {
     if (self->fail) return false;
     font.addResidentSource(style, fixture().data(), static_cast<uint32_t>(fixture().size()));
     return true;
+  }
+};
+
+// Serves the fixture from memory; `limit` cuts it short.
+struct FakeFile {
+  size_t pos = 0;
+  size_t limit = SIZE_MAX;
+  int reads = 0;
+  int read(void* out, const size_t n) {
+    reads++;
+    const size_t end = std::min({pos + n, fixture().size(), limit});
+    const size_t got = end > pos ? end - pos : 0;
+    std::memcpy(out, fixture().data() + pos, got);
+    pos += got;
+    return static_cast<int>(got);
   }
 };
 
@@ -82,5 +100,38 @@ TEST(TtfEpdFontDeferred, UnreadableStyleIsDerived) {
     EXPECT_EQ(got->left, want->left);
     EXPECT_EQ(got->advanceX, want->advanceX);
   }
+  EXPECT_EQ(italic.calls, 1);
+}
+
+TEST(ChunkedRead, ReadsEverything) {
+  FakeFile file;
+  std::vector<uint8_t> bytes;
+  EXPECT_EQ(readChunked(file, fixture().size(), 4096, bytes, [] { return false; }), ChunkedRead::Done);
+  EXPECT_EQ(bytes, fixture());
+}
+
+TEST(ChunkedRead, ShortReadReleasesTheBuffer) {
+  FakeFile file;
+  file.limit = 10000;
+  std::vector<uint8_t> bytes;
+  EXPECT_EQ(readChunked(file, fixture().size(), 4096, bytes, [] { return false; }), ChunkedRead::Failed);
+  EXPECT_EQ(bytes.capacity(), 0u);
+}
+
+// Input between chunks drops the preload; the style still loads on its first glyph.
+TEST(ChunkedRead, StoppedPreloadLeavesTheStyleToItsFirstGlyph) {
+  FakeFile file;
+  std::vector<uint8_t> bytes;
+  int asked = 0;
+  EXPECT_EQ(readChunked(file, fixture().size(), 4096, bytes, [&] { return ++asked == 3; }), ChunkedRead::Stopped);
+  EXPECT_EQ(file.reads, 2);
+  EXPECT_EQ(bytes.capacity(), 0u);
+
+  Loader italic;
+  TtfEpdFont font;
+  addRegular(font);
+  font.addDeferredSource(TtfEpdFont::Italic, &Loader::load, &italic);
+  ASSERT_TRUE(font.load(14));
+  ASSERT_NE(glyph(font, EpdFontFamily::ITALIC, 'A'), nullptr);
   EXPECT_EQ(italic.calls, 1);
 }
