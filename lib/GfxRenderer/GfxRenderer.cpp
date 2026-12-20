@@ -1817,22 +1817,33 @@ HalDisplay::RefreshMode GfxRenderer::applyPromotedRefresh(const HalDisplay::Refr
   return promotedRefresh_;
 }
 
+void GfxRenderer::logDisplay(const HalDisplay::RefreshMode mode, const uint32_t startMs) const {
+  if (displayLog_.count == 0) displayLog_.firstStartMs = startMs;
+  if (displayLog_.count == 0 || mode < displayLog_.mode) displayLog_.mode = mode;
+  displayLog_.count++;
+  displayLog_.totalMs += millis() - startMs;
+}
+
 void GfxRenderer::displayBuffer(HalDisplay::RefreshMode refreshMode) const {
-  auto elapsed = millis() - start_ms;
+  const uint32_t startMs = millis();
+  auto elapsed = startMs - start_ms;
   LOG_DBG("GFX", "Time = %lu ms from clearScreen to displayBuffer", elapsed);
   refreshMode = applyPromotedRefresh(refreshMode);
   display.displayBuffer(refreshMode, fadingFix);
+  logDisplay(refreshMode, startMs);
 }
 
 void GfxRenderer::displayBufferAsync(HalDisplay::RefreshMode refreshMode) const {
+  const uint32_t startMs = millis();
   refreshMode = applyPromotedRefresh(refreshMode);
   // The async path has no turn-off-screen hook, which the sunlight fading fix
   // relies on; keep those users on the blocking path.
   if (fadingFix) {
     display.displayBuffer(refreshMode, fadingFix);
-    return;
+  } else {
+    display.displayBufferAsync(refreshMode);
   }
-  display.displayBufferAsync(refreshMode);
+  logDisplay(refreshMode, startMs);
 }
 
 void GfxRenderer::waitRefreshComplete() const { display.waitRefreshComplete(); }
@@ -2466,16 +2477,21 @@ size_t GfxRenderer::getBufferSize() const { return frameBufferSize; }
 // void GfxRenderer::grayscaleRevert() const { display.grayscaleRevert(); }
 
 void GfxRenderer::displayGrayscaleBase(HalDisplay::RefreshMode fallback) const {
+  const uint32_t startMs = millis();
   absoluteGrayPlanes = false;
-  display.displayGrayscaleBase(applyPromotedRefresh(fallback), fadingFix);
+  fallback = applyPromotedRefresh(fallback);
+  display.displayGrayscaleBase(fallback, fadingFix);
+  logDisplay(fallback, startMs);
 }
 
 bool GfxRenderer::displayGrayscaleBase(HalDisplay::GrayscaleMode mode, HalDisplay::RefreshMode fallback) const {
+  const uint32_t startMs = millis();
   absoluteGrayPlanes = false;
-  if (!display.displayGrayscaleBase(mode, promotedRefreshPending_ ? promotedRefresh_ : fallback, fadingFix))
-    return false;
+  if (promotedRefreshPending_) fallback = promotedRefresh_;
+  if (!display.displayGrayscaleBase(mode, fallback, fadingFix)) return false;
   promotedRefreshPending_ = false;
   absoluteGrayPlanes = mode != HalDisplay::GrayscaleMode::Overlay;
+  logDisplay(fallback, startMs);
   return true;
 }
 

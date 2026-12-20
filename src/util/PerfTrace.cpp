@@ -21,6 +21,21 @@ size_t repairAt = NO_REPAIR;
 bool openAfterWake = false;
 bool wakePending = false;
 uint32_t openMs = 0;
+Frames frames;
+Boot boot;
+bool bootPending = false;
+bool bootFramed = false;
+Row bootFrame;
+
+void stampClocks(Row& row) {
+#ifndef SIMULATOR
+  row.mhz = getCpuFrequencyMhz();
+  row.spiMhz = display.spiHz() / 1000000;
+  row.panel = display.controllerName();
+#else
+  (void)row;
+#endif
+}
 }  // namespace
 
 bool enabled = false;
@@ -43,17 +58,35 @@ void openReader() {
 
 void noteWake() { wakePending = true; }
 
+void noteBoot(const Boot& b) {
+  if (!enabled) return;
+  boot = b;
+  bootPending = true;
+}
+
+void framePainted(const Frame& frame, const Displays& displays, const uint32_t endMs) {
+  if (!ring) return;
+  const bool first = frames.firstSinceBoot(displays);
+  const bool screen = frames.firstOfVisit(frame, displays);
+  if (!first && !screen) return;
+  Row row = screenRow(frame, displays, endMs);
+  stampClocks(row);
+  if (first) {
+    bootFrame = row;
+    bootFramed = true;
+  }
+  if (!screen) return;
+  writeFailed = false;
+  ring->push(row);
+}
+
 uint32_t nowMs() { return millis(); }
 
 void beginRender() {
   current = Row{};
   current.inputMs = turnInput.take();
   current.startMs = millis();
-#ifndef SIMULATOR
-  current.mhz = getCpuFrequencyMhz();
-  current.spiMhz = display.spiHz() / 1000000;
-  current.panel = display.controllerName();
-#endif
+  stampClocks(current);
 }
 
 // Only page renders reach here; one with no press behind it (an overlay closing) is not a turn.
@@ -76,6 +109,11 @@ void endRender(const uint32_t saveStartMs) {
 }
 
 void flush() {
+  if (ring && bootPending && bootFramed) {
+    bootPending = false;
+    writeFailed = false;
+    ring->push(bootRow(boot, bootFrame));
+  }
   if (!ring || ring->size() == 0 || writeFailed) return;
   char head[sizeof(CSV_HEADER)] = "";
   Storage.readFileToBuffer(CSV_PATH, head, sizeof(head));

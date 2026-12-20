@@ -10,6 +10,7 @@
 #include <VectorFontSupport.h>
 
 #include <algorithm>
+#include <optional>
 
 #include "Activity.h"
 #include "CrossPointSettings.h"
@@ -35,6 +36,7 @@
 #include "util/BmpViewerActivity.h"
 #include "util/FrontlightPanelActivity.h"
 #include "util/FullScreenMessageActivity.h"
+#include "util/PerfTrace.h"
 
 static portMUX_TYPE activityManagerSpinlock = portMUX_INITIALIZER_UNLOCKED;
 
@@ -90,8 +92,28 @@ void ActivityManager::renderTaskLoop() {
       // The sleep screen forces normal polarity itself (SleepActivity).
       display.setInverted(SETTINGS.screenInverted != 0);
       const uint32_t renderingVisit = screenVisit;
+      const bool traced = perftrace::enabled;
+      perftrace::Frame frame;
+      if (traced) {
+        snprintf(frame.name, sizeof(frame.name), "%s", currentActivity->name.c_str());
+        frame.reader = currentActivity->asReader() != nullptr;
+        frame.visit = renderingVisit;
+        frame.inputMs = visitStartMs;
+        frame.startMs = millis();
+        renderer.takeDisplayLog();
+      }
       currentActivity->render(std::move(lock));
       paintedVisit.store(renderingVisit, std::memory_order_release);
+      if (traced) {
+        const uint32_t endMs = millis();
+        std::optional<RenderLock> relock;
+        if (!lock.ownsLock()) relock.emplace();
+        const auto log = renderer.takeDisplayLog();
+        const perftrace::Mode mode = log.mode == HalDisplay::FULL_REFRESH   ? perftrace::Mode::Full
+                                     : log.mode == HalDisplay::HALF_REFRESH ? perftrace::Mode::Half
+                                                                            : perftrace::Mode::Fast;
+        perftrace::framePainted(frame, {log.count, log.firstStartMs, log.totalMs, mode}, endMs);
+      }
     }
     // Notify any task blocked in requestUpdateAndWait() that the render is done.
     TaskHandle_t waiter = nullptr;
@@ -178,6 +200,7 @@ void ActivityManager::loop() {
       }
 
       ++screenVisit;
+      visitStartMs = perftrace::now();
       ActivityResult pendingResult = std::move(currentActivity->result);
 
       // Destroy the current activity
@@ -235,6 +258,7 @@ void ActivityManager::loop() {
         LOG_DBG("ACT", "Pushed to activity stack, new size = %zu", stackActivities.size());
       }
       ++screenVisit;
+      visitStartMs = perftrace::now();
       pendingAction = PendingAction::None;
       currentActivity = std::move(pendingActivity);
 

@@ -75,6 +75,7 @@ class ActivityManager {
   // Counts screen changes, so the Bluetooth page turner can tell one visit of a book from the next.
   // Written by the main loop under RenderLock; the render task captures it under that lock.
   uint32_t screenVisit = 0;
+  uint32_t visitStartMs = 0;  // when the visit's screen change began (perf trace); written with screenVisit
   // The screen visit whose frame the render task painted last.
   std::atomic<uint32_t> paintedVisit{0};
 

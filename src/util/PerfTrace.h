@@ -1,8 +1,8 @@
 #pragma once
 
-// Page-turn timings for release builds. Off unless /.crosspoint/perf.on exists;
-// then rows collect in RAM and go to /.crosspoint/perf.csv only while the reader
-// is idle or closing. Off costs one bool check per hook.
+// Page-turn, screen and boot timings for release builds. Off unless /.crosspoint/perf.on
+// exists; then rows collect in RAM and go to /.crosspoint/perf.csv only while the device
+// is idle, the reader is closing or the device goes to sleep. Off costs one bool check per hook.
 
 #include <atomic>
 #include <cinttypes>
@@ -13,36 +13,121 @@
 
 namespace perftrace {
 
-enum class Kind : uint8_t { Turn, Open, Wake };
+enum class Kind : uint8_t { Turn, Open, Wake, Screen, Boot };
+enum class Mode : uint8_t { Fast, Half, Full };
+
+inline constexpr size_t NAME_BYTES = 24;
 
 struct Row {
   Kind kind = Kind::Turn;
-  bool half = false;  // HALF refresh asked for, else FAST
+  Mode mode = Mode::Fast;  // the refresh asked for; screen and boot: the heaviest in the frame
   uint16_t mhz = 0;
   uint16_t spiMhz = 0;
   const char* panel = "";
-  uint32_t inputMs = 0;  // press committed; open: reader entered; wake: boot
-  uint32_t startMs = 0;  // render start
-  uint32_t glassMs = 0;  // the page's last waveform done
+  char name[NAME_BYTES] = "";  // screen: the activity; boot: the wake cause
+  uint32_t inputMs = 0;  // press committed; open: reader entered; wake and boot: boot; screen: screen change began
+  uint32_t startMs = 0;  // render start; boot: storage mount start
+  uint32_t glassMs = 0;  // the page's last waveform done; screen and boot: the frame's render done
   // Stage durations in ms; columns of the same names in the CSV. A gray pass skipped for a queued turn
   // shows as gray_show=0 on an anti-aliased page; cleanup is the baseline resync, ~0 on UC8179.
+  // screen: bw is the drawing before the first refresh, display the time in refresh calls.
+  // boot: load is the storage mount, prewarm settings and stores, bw display and fonts setup, wait the
+  // routing to the first screen (a splash painted there included); start_ms plus these is the end of setup.
+  // display and glass come from the first frame painted after boot.
   uint32_t load = 0, prewarm = 0, bw = 0, display = 0, wait = 0, gray = 0, grayShow = 0, cleanup = 0, save = 0;
 };
 
 inline constexpr char CSV_HEADER[] =
-    "kind,input_ms,start_ms,load,prewarm,bw,display,wait,gray,gray_show,cleanup,save,glass,mode,mhz,spi_mhz,panel\n";
+    "kind,input_ms,start_ms,load,prewarm,bw,display,wait,gray,gray_show,cleanup,save,glass,mode,mhz,spi_mhz,panel,"
+    "name\n";
+inline constexpr size_t LINE_BYTES = 224;
 
 // One CSV line with its newline; the length written, 0 when it does not fit.
 inline size_t formatRow(char* buf, const size_t size, const Row& r) {
-  static constexpr const char* KINDS[] = {"turn", "open", "wake"};
+  static constexpr const char* KINDS[] = {"turn", "open", "wake", "screen", "boot"};
+  static constexpr const char* MODES[] = {"fast", "half", "full"};
   const uint32_t glass = r.glassMs >= r.inputMs ? r.glassMs - r.inputMs : 0;
   const int n = snprintf(buf, size,
                          "%s,%" PRIu32 ",%" PRIu32 ",%" PRIu32 ",%" PRIu32 ",%" PRIu32 ",%" PRIu32 ",%" PRIu32
-                         ",%" PRIu32 ",%" PRIu32 ",%" PRIu32 ",%" PRIu32 ",%" PRIu32 ",%s,%u,%u,%s\n",
+                         ",%" PRIu32 ",%" PRIu32 ",%" PRIu32 ",%" PRIu32 ",%" PRIu32 ",%s,%u,%u,%s,%s\n",
                          KINDS[static_cast<uint8_t>(r.kind)], r.inputMs, r.startMs, r.load, r.prewarm, r.bw, r.display,
-                         r.wait, r.gray, r.grayShow, r.cleanup, r.save, glass, r.half ? "half" : "fast",
-                         static_cast<unsigned>(r.mhz), static_cast<unsigned>(r.spiMhz), r.panel);
+                         r.wait, r.gray, r.grayShow, r.cleanup, r.save, glass, MODES[static_cast<uint8_t>(r.mode)],
+                         static_cast<unsigned>(r.mhz), static_cast<unsigned>(r.spiMhz), r.panel, r.name);
   return n > 0 && static_cast<size_t>(n) < size ? static_cast<size_t>(n) : 0;
+}
+
+// A frame the render task paints, captured before its render.
+struct Frame {
+  char name[NAME_BYTES] = "";
+  bool reader = false;   // the book reader, whose pages are page rows
+  uint32_t visit = 0;    // ActivityManager's screen visit
+  uint32_t inputMs = 0;  // the visit's screen change began; 0 for the first screen after boot
+  uint32_t startMs = 0;
+};
+
+// The panel refreshes a frame made.
+struct Displays {
+  uint16_t count = 0;
+  uint32_t firstStartMs = 0;
+  uint32_t totalMs = 0;
+  Mode mode = Mode::Fast;
+};
+
+inline Row screenRow(const Frame& f, const Displays& d, const uint32_t endMs) {
+  Row r;
+  r.kind = Kind::Screen;
+  r.mode = d.mode;
+  snprintf(r.name, sizeof(r.name), "%s", f.name);
+  r.inputMs = f.inputMs;
+  r.startMs = f.startMs;
+  r.bw = d.firstStartMs >= f.startMs ? d.firstStartMs - f.startMs : 0;
+  r.display = d.totalMs;
+  r.glassMs = endMs;
+  return r;
+}
+
+// Which painted frames make rows: the first frame since boot closes the boot row, and the first
+// frame of each screen visit is a screen row unless the book reader drew it.
+class Frames {
+ public:
+  bool firstSinceBoot(const Displays& d) {
+    if (d.count == 0 || painted_) return false;
+    painted_ = true;
+    return true;
+  }
+  bool firstOfVisit(const Frame& f, const Displays& d) {
+    if (d.count == 0 || f.reader || f.visit == visit_) return false;
+    visit_ = f.visit;
+    return true;
+  }
+
+ private:
+  bool painted_ = false;
+  uint32_t visit_ = UINT32_MAX;
+};
+
+// Stamps setup() takes, in ms; see Row for the boot columns.
+struct Boot {
+  const char* cause = "";
+  uint32_t sdStartMs = 0, sdMs = 0, storesMs = 0, fontsMs = 0, routeMs = 0;
+};
+
+inline Row bootRow(const Boot& b, const Row& firstFrame) {
+  Row r;
+  r.kind = Kind::Boot;
+  r.mode = firstFrame.mode;
+  r.mhz = firstFrame.mhz;
+  r.spiMhz = firstFrame.spiMhz;
+  r.panel = firstFrame.panel;
+  snprintf(r.name, sizeof(r.name), "%s", b.cause);
+  r.startMs = b.sdStartMs;
+  r.load = b.sdMs;
+  r.prewarm = b.storesMs;
+  r.bw = b.fontsMs;
+  r.wait = b.routeMs;
+  r.display = firstFrame.display;
+  r.glassMs = firstFrame.glassMs;
+  return r;
 }
 
 // Fixed FIFO; when full, the oldest row gives way.
@@ -100,7 +185,7 @@ bool appendRows(File& file, Ring<N>& ring, size_t& repairAt) {
     return false;
   };
   if (complete == 0 && !put(CSV_HEADER, sizeof(CSV_HEADER) - 1)) return false;
-  char line[192];
+  char line[LINE_BYTES];
   while (const Row* row = ring.front()) {
     const size_t n = formatRow(line, sizeof(line), *row);
     if (n != 0 && !put(line, n)) return false;
@@ -143,6 +228,10 @@ extern TurnInput turnInput;
 void refresh();
 void openReader();  // refresh(), then time the open until the first page
 void noteWake();    // the next book open follows a deep-sleep wake
+// End of setup's routing; the boot row waits for the first painted frame.
+void noteBoot(const Boot& boot);
+// Render task, under the render lock, after a frame: a screen row and the boot row's frame.
+void framePainted(const Frame& frame, const Displays& displays, uint32_t endMs);
 // Appends the buffered rows to the CSV. Only from idle or exit paths, never a page turn.
 void flush();
 uint32_t nowMs();
@@ -157,7 +246,7 @@ inline void loaded() {
   if (enabled) current.load = nowMs() - current.startMs;
 }
 inline void setHalf(const bool half) {
-  if (enabled) current.half = half;
+  if (enabled) current.mode = half ? Mode::Half : Mode::Fast;
 }
 inline void stages(const uint32_t prewarm, const uint32_t bw, const uint32_t display, const uint32_t wait,
                    const uint32_t gray, const uint32_t grayShow, const uint32_t cleanup, const uint32_t glassMs) {
