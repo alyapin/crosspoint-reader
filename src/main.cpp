@@ -56,6 +56,7 @@
 #include "stats/ReadingStats.h"
 #include "util/BookProgress.h"
 #include "util/ButtonNavigator.h"
+#include "util/Experiments.h"
 #include "util/IdleIndexBuild.h"
 #include "util/LightSleep.h"
 #include "util/PerfTrace.h"
@@ -448,14 +449,23 @@ static void saveSleepFrameBuffer() {
   HalFile file;
   if (!Storage.openFileForWrite("SLP", SLEEP_FRAME_FILE, file)) return;
   file.write(renderer.getFrameBuffer(), renderer.getBufferSize());
+  // A night-mode frame is on the glass inverted, so it stays unsealed.
+  if (experiments::on(experiments::FastWake) && !display.isInverted()) {
+    const auto seal = experiments::sealFrame(renderer.getFrameBuffer(), renderer.getBufferSize());
+    file.write(&seal, sizeof(seal));
+  }
   file.close();
 }
 
-static bool loadSleepFrameBuffer() {
+static bool loadSleepFrameBuffer(bool& sealed) {
   HalFile file;
   if (!Storage.openFileForRead("SLP", SLEEP_FRAME_FILE, file)) return false;
   const size_t bufferSize = display.getBufferSize();
   const size_t bytesRead = file.read(display.getFrameBuffer(), bufferSize);
+  experiments::FrameSeal seal{};
+  sealed = experiments::on(experiments::FastWake) && bytesRead == bufferSize &&
+           file.read(&seal, sizeof(seal)) == static_cast<int>(sizeof(seal)) &&
+           experiments::sealMatches(seal, display.getFrameBuffer(), bufferSize);
   file.close();
   if (bytesRead != bufferSize) {
     Storage.remove(SLEEP_FRAME_FILE);
@@ -882,6 +892,7 @@ void setup() {
                                                    : BootResume::Splash;
   bool allowFastInitialReaderRefresh = false;
   bool needsWakeRefresh = false;
+  bool sleepFrameSealed = false;
 
   setupDisplayAndFonts(resume != BootResume::Splash);
 
@@ -896,8 +907,8 @@ void setup() {
       // us in a splashless-with-no-frame loop on the next boot.
       APP_STATE.showBootScreen = true;
       APP_STATE.saveToFile();
-      if (Storage.exists(SLEEP_FRAME_FILE) && loadSleepFrameBuffer()) {
-        if (gpio.deviceIsX3()) {
+      if (Storage.exists(SLEEP_FRAME_FILE) && loadSleepFrameBuffer(sleepFrameSealed)) {
+        if (gpio.deviceIsX3() || sleepFrameSealed) {
           // begin() clears the X3 controller RAM, so restore the saved frame as
           // the baseline for the first reader paint without refreshing the panel.
           renderer.cleanupGrayscaleWithFrameBuffer();

@@ -32,10 +32,14 @@ class RefreshBudget {
     return true;
   }
   void noteResidue() { residue_.store(true, std::memory_order_relaxed); }
+  void setLimits(const int screensPerHalf, const int updatesPerHalf) {
+    screensPerHalf_ = screensPerHalf;
+    updatesPerHalf_ = updatesPerHalf;
+  }
 
  private:
-  const int screensPerHalf_;
-  const int updatesPerHalf_;
+  int screensPerHalf_;
+  int updatesPerHalf_;
   int screens_ = 0;
   int updates_ = 0;
   std::atomic<bool> residue_{true};

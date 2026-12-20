@@ -6,6 +6,7 @@
 
 #include "components/UIScale.h"
 #include "components/UITheme.h"
+#include "util/Experiments.h"
 
 namespace setka {
 
@@ -13,13 +14,27 @@ namespace {
 RefreshBudget screenBudget{kScreensPerHalf, kFastUpdatesPerHalf};  // render task, but for noteHeavyResidue()
 
 HalDisplay::RefreshMode modeFor(const bool half) { return half ? HalDisplay::HALF_REFRESH : kUpdateRefresh; }
+
+void applyExperiments() {
+#ifdef SOVA_EXPERIMENTS
+  const bool relaxed = experiments::on(experiments::RelaxedCadence);
+  screenBudget.setLimits(relaxed ? experiments::kRelaxedScreensPerHalf : kScreensPerHalf,
+                         relaxed ? experiments::kRelaxedUpdatesPerHalf : kFastUpdatesPerHalf);
+#endif
+}
 }  // namespace
 
 void noteHeavyResidue() { screenBudget.noteResidue(); }
 
-HalDisplay::RefreshMode ScreenCadence::entry() { return modeFor(screenBudget.screenChange()); }
+HalDisplay::RefreshMode ScreenCadence::entry() {
+  applyExperiments();
+  return modeFor(screenBudget.screenChange());
+}
 
-HalDisplay::RefreshMode ScreenCadence::update() { return modeFor(screenBudget.update()); }
+HalDisplay::RefreshMode ScreenCadence::update() {
+  applyExperiments();
+  return modeFor(screenBudget.update());
+}
 
 HalDisplay::RefreshMode ScreenCadence::half() { return modeFor(screenBudget.half()); }
 

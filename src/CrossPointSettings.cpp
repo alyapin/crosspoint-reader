@@ -127,6 +127,9 @@ void CrossPointSettings::toJson(JsonDocument& doc) const {
   if (keyboardLayouts != 0) {
     doc["keyboardLayouts"] = keyboardLayouts;
   }
+#ifdef SOVA_EXPERIMENTS
+  doc["experiments"] = experiments;
+#endif
 
   bleturner::writeJson(ble, doc);
 }
@@ -320,6 +323,9 @@ bool CrossPointSettings::fromJson(JsonVariantConst doc) {
   if (doc["keyboardLayouts"].is<uint16_t>()) {
     keyboardLayouts = doc["keyboardLayouts"].as<uint16_t>();
   }
+#ifdef SOVA_EXPERIMENTS
+  experiments = doc["experiments"] | (uint8_t)0;
+#endif
 
   if (!bleturner::readJson(ble, doc)) {
     needsResave = true;
