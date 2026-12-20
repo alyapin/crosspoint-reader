@@ -21,6 +21,7 @@
 #include "XtcReaderActivity.h"
 #include "components/setka/RefreshBudget.h"
 #include "stats/ReadingStats.h"
+#include "util/Experiments.h"
 #include "util/PerfTrace.h"
 #include "util/PluginEvents.h"
 
@@ -360,7 +361,11 @@ void ReaderActivity::loop() {
 }
 
 void ReaderActivity::render(RenderLock&&) {
-  setka::noteHeavyResidue();
+  if (experiments::on(experiments::HomeWithoutHalf)) {
+    setka::clearHeavyResidue();
+  } else {
+    setka::noteHeavyResidue();
+  }
 #if CROSSPOINT_BRIGHTNESS_SWIPE
   if (renderBrightnessOverlay()) return;
 #endif

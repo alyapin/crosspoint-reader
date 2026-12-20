@@ -131,6 +131,7 @@ add_subdirectory(chapter_title_cache)
 add_subdirectory(chapter_prebuild)
 add_subdirectory(quiet_wait)
 add_subdirectory(home_nav)
+add_subdirectory(experiments)
 add_test(NAME book_change_invalidation COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_book_change_invalidation.py)
 
 add_subdirectory(${REPO_ROOT}/lib/BlePageTurner/test BlePageTurnerTests)

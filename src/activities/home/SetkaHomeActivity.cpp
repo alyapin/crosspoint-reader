@@ -21,6 +21,7 @@
 #include "components/icons/listIcons.h"
 #include "components/setka/setkaIcons.h"
 #include "util/ButtonNavigator.h"
+#include "util/Experiments.h"
 
 namespace fui = freeink::ui;
 using namespace setka;
@@ -257,7 +258,7 @@ void SetkaHomeActivity::openBook(const int index) {
   if (index < 0 || index >= slotCount) return;
   rememberedTab = -1;
   app.clearTapFlash();
-  activityManager.goToReader(slots[index].book.path);
+  activityManager.goToReader(slots[index].book.path, experiments::on(experiments::FastBookOpen));
 }
 
 void SetkaHomeActivity::openTab(const int tab) {

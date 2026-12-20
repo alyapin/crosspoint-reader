@@ -32,6 +32,9 @@ enum class SettingAction {
   HomeButton,
   SleepImage,
   About,
+#ifdef SOVA_EXPERIMENTS
+  Experiments,
+#endif
 };
 
 struct SettingInfo {

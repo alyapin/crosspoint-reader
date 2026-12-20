@@ -15,6 +15,7 @@
 #include "stats/ReadingStats.h"
 #include "statsIcons.h"
 #include "util/ButtonNavigator.h"
+#include "util/Experiments.h"
 
 namespace fui = freeink::ui;
 using namespace setka;
@@ -208,7 +209,7 @@ void ShelfActivity::activate(const int index) {
     setPicking(true);
     return;
   }
-  activityManager.goToReader(books[index].path);
+  activityManager.goToReader(books[index].path, experiments::on(experiments::FastBookOpen));
 }
 
 void ShelfActivity::openMenu(const int index) {

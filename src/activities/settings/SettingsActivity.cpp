@@ -19,6 +19,7 @@
 #include "ClearCacheActivity.h"
 #include "ClockSettingsActivity.h"
 #include "CrossPointSettings.h"
+#include "ExperimentsActivity.h"
 #include "FontDownloadActivity.h"
 #include "HomeButtonSettingsActivity.h"
 #include "KOReaderSettingsActivity.h"
@@ -85,7 +86,11 @@ SettingsSection sectionFor(const SettingInfo& setting) {
 }
 
 // Device-only action rows added per section, beyond the shared list.
+#ifdef SOVA_EXPERIMENTS
+constexpr size_t EXTRA_ROWS_PER_SECTION = 7;
+#else
 constexpr size_t EXTRA_ROWS_PER_SECTION = 6;
+#endif
 }  // namespace
 
 void SettingsActivity::rebuildSettings() {
@@ -153,6 +158,9 @@ void SettingsActivity::rebuildSettings() {
     addAction(SettingsSection::General, StrId::STR_CHECK_UPDATES, SettingAction::CheckForUpdates);
     addAction(SettingsSection::General, StrId::STR_SD_FIRMWARE_UPDATE, SettingAction::SdFirmwareUpdate);
   }
+#ifdef SOVA_EXPERIMENTS
+  addAction(SettingsSection::General, StrId::STR_EXPERIMENTS, SettingAction::Experiments);
+#endif
   addAction(SettingsSection::General, StrId::STR_ABOUT, SettingAction::About);
   rebuildRowItems();
 }
@@ -426,6 +434,15 @@ void SettingsActivity::toggleSelectedSetting() {
           LOG_ERR("SETTINGS", "OOM: AboutActivity");
         }
         break;
+#ifdef SOVA_EXPERIMENTS
+      case SettingAction::Experiments:
+        if (auto activity = makeUniqueNoThrow<ExperimentsActivity>(renderer, mappedInput)) {
+          startActivityForResult(std::move(activity), nullptr);
+        } else {
+          LOG_ERR("SETTINGS", "OOM: ExperimentsActivity");
+        }
+        break;
+#endif
       case SettingAction::None:
         // Do nothing
         break;
