@@ -50,3 +50,30 @@ TEST(ButtonLatch, ReportsNothingWithoutALatch) {
   EXPECT_EQ(latch.settle(0, false), 0);
   EXPECT_EQ(latch.settle(CONFIRM, false), 0);
 }
+
+TEST(ButtonLatch, PlainGpioKeysMapToInputManagerButtonBits) {
+  // X4 Pro: {back, confirm, left, right, up, down} = {-, -, -, -, GPIO0, GPIO7}.
+  const int8_t pins[] = {-1, -1, -1, -1, 0, 7};
+  int reads = 0;
+  const auto closed = [&reads](const int8_t low) {
+    return [&reads, low](const int8_t pin) {
+      reads++;
+      return pin == low;
+    };
+  };
+  EXPECT_EQ(digitalKeyBits(pins, closed(7)), DOWN);
+  EXPECT_EQ(digitalKeyBits(pins, closed(0)), 1u << 4);
+  EXPECT_EQ(digitalKeyBits(pins, closed(5)), 0);
+  // Unassigned pins are never read.
+  EXPECT_EQ(reads, 6);
+}
+
+TEST(ButtonLatch, QuickPageKeyPressStoppingWorkTurnsOnce) {
+  const int8_t pins[] = {-1, -1, -1, -1, 0, 7};
+  const auto downKey = [](const int8_t pin) { return pin == 7; };
+  ButtonLatch latch;
+  latch.latch(digitalKeyBits(pins, downKey), digitalKeyBits(pins, downKey), 0);
+  // The key opened before the loop resumed: the debounce never saw it.
+  EXPECT_EQ(latch.settle(0, false), DOWN);
+  EXPECT_EQ(latch.settle(0, false), 0);
+}

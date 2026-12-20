@@ -98,8 +98,8 @@ class HalGPIO {
   // Cheap enough to call every few ms.
   bool rawInputActive();
   // rawInputActive() for work that blocks the loop until the first contact. A
-  // ladder or power button found closed is latched (see ButtonLatch), so the
-  // next update() reports it even if it opened before the loop resumed.
+  // ladder, power or plain GPIO key found closed is latched (see ButtonLatch), so
+  // the next update() reports it even if it opened before the loop resumed.
   bool latchRawInput();
   // latchRawInput() that also sees a touch: on a GT911 board, its INT line off the level it rested at when
   // armInputWatch() ran. Stays true until armed again.
