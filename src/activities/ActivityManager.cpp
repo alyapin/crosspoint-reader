@@ -78,19 +78,26 @@ void ActivityManager::renderTaskTrampoline(void* param) {
 }
 
 void ActivityManager::renderTaskLoop() {
+  bool deferredRefresh = false;  // the last render left its refresh running on the panel
   while (true) {
     ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
+    if (deferredRefresh) awaitDeferredRefresh();
     // Acquire the lock before reading currentActivity to avoid a TOCTOU race
     // where the main task deletes the activity between the null-check and render().
     RenderLock lock;
     renderNotified.store(false);
+    deferredRefresh = false;
     if (currentActivity) {
       HalPowerManager::Lock powerLock;  // Ensure we don't go into low-power mode while rendering
       // Night mode is a global output polarity applied to every activity.
       // The sleep screen forces normal polarity itself (SleepActivity).
       display.setInverted(SETTINGS.screenInverted != 0);
       const uint32_t renderingVisit = screenVisit;
+      // The reader runs its own refresh pipeline.
+      renderer.setDeferRefresh(!currentActivity->isReaderActivity());
       currentActivity->render(std::move(lock));
+      deferredRefresh = renderer.refreshDeferred();
+      renderer.setDeferRefresh(false);
       paintedVisit.store(renderingVisit, std::memory_order_release);
     }
     // Notify any task blocked in requestUpdateAndWait() that the render is done.
@@ -100,9 +107,31 @@ void ActivityManager::renderTaskLoop() {
     waitingTaskHandle = nullptr;
     taskEXIT_CRITICAL(&activityManagerSpinlock);
     if (waiter) {
+      // Its callers count on the frame being on the panel (restarts, USB handoff).
+      if (deferredRefresh) {
+        lock.unlock();
+        RenderLock panelLock;
+        renderer.waitRefreshComplete();
+      }
       xTaskNotify(waiter, 1, eIncrement);
     }
   }
+}
+
+// An update to the screen still refreshing waits for the panel with the lock
+// free, so input meanwhile lands in this frame instead of queueing another.
+void ActivityManager::awaitDeferredRefresh() {
+  bool waited = false;
+  while (true) {
+    {
+      RenderLock lock;
+      if (screenVisit != paintedVisit.load(std::memory_order_acquire) || !renderer.refreshBusy()) break;
+    }
+    waited = true;
+    vTaskDelay(pdMS_TO_TICKS(5));
+  }
+  // The render that follows covers every update requested while waiting.
+  if (waited) ulTaskNotifyTake(pdTRUE, 0);
 }
 
 void ActivityManager::loop() {

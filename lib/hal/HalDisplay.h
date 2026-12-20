@@ -58,6 +58,10 @@ class HalDisplay {
   // baseline before the next differential update (the tiled grayscale cleanup
   // does). Panels without deferral fall back to a blocking refresh.
   void displayBufferAsync(RefreshMode mode = RefreshMode::FAST_REFRESH);
+  // OS screens on UC8179 PSRAM boards: returns while the panel refreshes, with
+  // the framebuffer free to redraw (the SDK keeps a copy as the baseline).
+  // False, with nothing displayed, on other panels.
+  bool displayBufferDeferred(RefreshMode mode);
   // Block until a pending deferred refresh completes (no-op when none is).
   void waitRefreshComplete();
   // True while a deferred refresh is still running on the panel.
